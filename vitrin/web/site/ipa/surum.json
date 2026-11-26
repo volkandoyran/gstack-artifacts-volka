@@ -1,11 +1,11 @@
 {
   "name": "Vitrin",
   "bundleIdentifier": "com.example.vitrin",
-  "version": "1.2",
-  "buildVersion": "3",
+  "version": "1.3",
+  "buildVersion": "10",
   "minOSVersion": "17.0",
-  "size": 528244,
-  "sha256": "ad9bb32e0c7b2ecbded4ed26399cb378ffc51394f62bb92c05b3e678ff335984",
-  "date": "2026-11-26T16:28:45Z",
-  "note": "Türk siteleri: Doeda One doğrudan oynatma, web'de reklamsız Doeda/Doeda One"
+  "size": 528242,
+  "sha256": "a00bc93c0afff72535cf89b538dd844f197754f510807cb9c58a132ccbb3c9ea",
+  "date": "2026-11-26T16:36:02Z",
+  "note": "iOS: sürüm 1.3; yapı numarası her derlemede iş akışı numarasıyla artar"
 }
