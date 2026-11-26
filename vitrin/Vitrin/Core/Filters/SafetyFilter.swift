@@ -58,5 +58,9 @@ enum AdHosts {
         "trafficstars.com", "twinrdsrv.com", "contentabc.com", "ero-advertising.com",
         "adsterra.com", "onclickads.net", "bongacams.com", "chaturbate.com", "stripchat.com",
         "orbsrv.com", "afcdn.net", "tubecorporate.com", "wpadmngr.com",
+        // Ek reklam/canlı yayın reklam ağları
+        "jads.co", "livejasmin.com", "camsoda.com", "imlive.com", "flirt4free.com", "cam4.com",
+        "xlovecam.com", "googleadservices.com", "adservice.google.com", "taboola.com", "outbrain.com",
+        "mgid.com", "revcontent.com", "zeroredirect1.com", "pushame.com", "richpartners.co",
     ]
 }

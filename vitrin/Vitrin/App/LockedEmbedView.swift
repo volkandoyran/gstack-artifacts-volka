@@ -24,9 +24,9 @@ struct LockedEmbedView: UIViewRepresentable {
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false
         cfg.preferences.isElementFullscreenEnabled = true
         cfg.websiteDataStore = .nonPersistent()
+        // Reklam temizleyici: oynatıcının kendi çerçevesi de dahil her çerçevede çalışır.
         cfg.userContentController.addUserScript(WKUserScript(
-            source: "window.open = function(){ return null; };",
-            injectionTime: .atDocumentStart, forMainFrameOnly: false))
+            source: AdBlock.frameScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
 
         let web = WKWebView(frame: .zero, configuration: cfg)
         web.navigationDelegate = context.coordinator
@@ -95,20 +95,54 @@ struct LockedEmbedView: UIViewRepresentable {
     }
 }
 
-/// WebKit içerik kuralları ile basit reklam/pop-under engelleyici.
+/// Gömülü oynatıcılar için reklam engelleyici:
+/// 1) Bilinen reklam ağlarına ve sitelerin reklam adreslerine giden istekler WebKit içerik kurallarıyla engellenir.
+/// 2) Her çerçeveye eklenen betik açılır pencereleri, yeni sekmede açılan tıklama tuzaklarını ve
+///    bilinen reklam kutularını kapatır.
 enum AdBlock {
     private static var cached: WKContentRuleList?
 
+    static let frameScript = #"""
+    (function () {
+      try { window.open = function () { return null; }; } catch (e) {}
+      var css = '[id^="ad_"],[id^="ads_"],[id*="popunder"],[class*="popunder"],[class*="advert"],' +
+        '[class*="ad-banner"],[class*="adsbox"],[id*="inplayer"],[class*="inplayer"],.mgbox,' +
+        'a[target="_blank"][style*="position: absolute"],a[target="_blank"][style*="position:fixed"]' +
+        '{display:none!important;visibility:hidden!important;pointer-events:none!important}';
+      function addStyle() {
+        var s = document.createElement('style');
+        s.textContent = css;
+        (document.head || document.documentElement).appendChild(s);
+      }
+      if (document.documentElement) addStyle(); else document.addEventListener('DOMContentLoaded', addStyle);
+      // Oynatıcının üstüne yerleştirilmiş, yeni sekmede reklam açan bağlantılara tıklamayı yut.
+      document.addEventListener('click', function (e) {
+        var a = e.target && e.target.closest && e.target.closest('a[target="_blank"], a[href*="//ads."], a[href*="click"]');
+        if (a) { e.preventDefault(); e.stopPropagation(); }
+      }, true);
+    })();
+    """#
+
+    /// Sitelerin kendi reklam adresleri (alan adının tamamını engellemeden)
+    private static let pathRules = [
+        #"^https?://([^/]+\.)?eporner\.com/dot/"#,
+        #"^https?://([^/]+\.)?pornhub\.com/_xa/"#,
+        #"^https?://([^/]+\.)?redtube\.com/_xa/"#,
+        #"^https?://([^/]+\.)?xvideos\.com/zoneload/"#,
+        #"^https?://([^/]+\.)?xnxx\.com/zoneload/"#,
+    ]
+
     static func apply(to controller: WKUserContentController, then done: @escaping () -> Void) {
         if let cached { controller.add(cached); done(); return }
-        let rules = AdHosts.all.map { d -> [String: Any] in
+        var rules = AdHosts.all.map { d -> [String: Any] in
             let escaped = d.replacingOccurrences(of: ".", with: "\\.")
             return ["trigger": ["url-filter": "^https?://([^/]+\\.)?\(escaped)"], "action": ["type": "block"]]
         }
+        rules += pathRules.map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
         guard let data = try? JSONSerialization.data(withJSONObject: rules),
               let json = String(data: data, encoding: .utf8) else { done(); return }
         WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: "vitrin-adblock-v2", encodedContentRuleList: json
+            forIdentifier: "vitrin-adblock-v3", encodedContentRuleList: json
         ) { list, _ in
             DispatchQueue.main.async {
                 if let list { cached = list; controller.add(list) }

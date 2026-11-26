@@ -69,8 +69,68 @@ export const redtube = {
       ordering: wmOrder(q.sort), page: String(q.page), thumbsize: 'big' });
     return this.parse(await net.json(`https://api.redtube.com/?${p}`, { relay: true }));
   },
-  async playback(v) { return { embed: v.embedURL }; },
+  // Reklamsız: oynatıcı sayfasındaki kalite listesinden videonun kendisi. RedTube'un video adresleri
+  // isteyen cihaza bağlı olmadığı için liste aracı üzerinden alınabilir. Olmazsa gömülü oynatıcı.
+  async playback(v, net) {
+    try {
+      const html = await net.text(v.embedURL, { relay: true });
+      const { remote } = parseMediaDefinitions(html, v.embedURL);
+      let videos = [];
+      for (const url of remote) videos = videos.concat(parseQualityList(await net.text(url, { relay: true, referer: v.embedURL })));
+      if (videos.length) return { videos, fallback: v.embedURL };
+    } catch { /* gömülüye düş */ }
+    return { embed: v.embedURL };
+  },
 };
+
+/** Oynatıcı sayfasındaki `"mediaDefinitions": [ … ]` dizisini (iç içe parantez ve tırnaklara dikkat ederek) çıkarır. */
+export function jsonArrayAfter(key, html) {
+  const k = html.indexOf(key);
+  if (k < 0) return null;
+  const start = html.indexOf('[', k);
+  if (start < 0) return null;
+  let depth = 0, inString = false, escaped = false;
+  for (let i = start; i < html.length; i++) {
+    const c = html[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === '\\') escaped = true;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '[') depth++;
+    else if (c === ']' && --depth === 0) return html.slice(start, i + 1);
+  }
+  return null;
+}
+
+/** Pornhub ailesi oynatıcı sayfası: doğrudan adresler ve ayrıca istenmesi gereken kalite listeleri. */
+export function parseMediaDefinitions(html, base) {
+  let defs;
+  try { defs = JSON.parse(jsonArrayAfter('"mediaDefinitions"', html) || '[]'); } catch { defs = []; }
+  const direct = [], remote = [];
+  for (const d of defs) {
+    if (!d || typeof d.videoUrl !== 'string' || !d.videoUrl) continue;
+    let url;
+    try { url = new URL(d.videoUrl, base); } catch { continue; }
+    const isRemote = d.remote === true || url.pathname.includes('get_media') || url.pathname.startsWith('/media/');
+    if (isRemote) { if (d.format === 'mp4') remote.push(url.href); }
+    else if (d.format === 'hls' || d.format === 'mp4') direct.push({ label: d.quality ? `${d.quality}p` : 'Otomatik', url: url.href, hls: d.format === 'hls', height: parseInt(d.quality, 10) || 0 });
+  }
+  return { direct, remote };
+}
+
+/** Kalite listesi yanıtı: `[{"format":"mp4","quality":"480","videoUrl":"https://…"}]` -> en iyisi başta */
+export function parseQualityList(text) {
+  let list;
+  try { list = JSON.parse(text); } catch { return []; }
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  return list
+    .map((d) => ({ height: parseInt(d && d.quality, 10) || 0, url: d && d.videoUrl }))
+    .filter((d) => typeof d.url === 'string' && d.url.startsWith('https://') && !seen.has(d.height) && seen.add(d.height))
+    .sort((a, b) => b.height - a.height)
+    .map((d) => ({ label: d.height ? `${d.height}p` : 'Otomatik', url: d.url, hls: /\.m3u8/i.test(d.url), height: d.height }));
+}
 
 // ---------------------------------------------------------------- XVideos / XNXX (arama sayfası HTML'i)
 

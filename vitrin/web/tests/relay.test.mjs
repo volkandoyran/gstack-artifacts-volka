@@ -139,3 +139,14 @@ test('görsel aracısı: yalnızca izinli görsel sunucuları ve yalnızca resim
   assert.equal((await imageProxy(req('/img?u=' + encodeURIComponent('https://x.xvideos-cdn.com/a.jpg'), { method: 'POST', body: 'x' }), {}, up)).status, 405);
   assert.equal((await imageProxy(req('/img?u=' + encodeURIComponent('https://ornek.com/a.jpg')), { EXTRA_HOSTS: 'ornek.com' }, upstream('<svg/>', 'image/png'))).status, 200);
 });
+
+test('reklam engelleyici DNS profili: AdGuard DNS (Default, şifreli)', async () => {
+  const res = await worker.fetch(req('/reklamsiz-dns.mobileconfig'), { ASSETS: { fetch: async () => new Response('x') } });
+  assert.equal(res.headers.get('Content-Type'), 'application/x-apple-aspen-config');
+  const xml = await res.text();
+  assert.ok(xml.includes('<key>PayloadType</key><string>com.apple.dnsSettings.managed</string>'));
+  assert.ok(xml.includes('<key>DNSProtocol</key><string>HTTPS</string>'));
+  assert.ok(xml.includes('<key>ServerURL</key><string>https://dns.adguard-dns.com/dns-query</string>'));
+  assert.ok(!xml.includes('family'), 'yetişkin siteleri engelleyen aile sunucusu kullanılmamalı');
+  for (const a of ['94.140.14.14', '94.140.15.15', '2a10:50c0::ad1:ff', '2a10:50c0::ad2:ff']) assert.ok(xml.includes(`<string>${a}</string>`), a);
+});

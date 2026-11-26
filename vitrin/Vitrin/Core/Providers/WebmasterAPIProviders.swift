@@ -62,6 +62,16 @@ struct PornhubProvider: ContentProvider {
     let id = "pornhub"
     let displayName = "Pornhub"
 
+    var nativeQuality: Bool { true }
+
+    /// Önce videonun kendisi (reklamsız, kalite seçimiyle); olmazsa sitenin gömülü oynatıcısı.
+    func playback(for video: Video) async throws -> PlaybackSource {
+        guard let embed = video.embedURL else { throw HTTPError.empty }
+        let variants = await DirectPlayback.pornhubFamily(embed: embed, referer: "https://www.pornhub.com/")
+        if !variants.isEmpty { return .streams(variants, headers: ["Referer": "https://www.pornhub.com/"]) }
+        return .embed(embed, referer: video.pageURL)
+    }
+
     func search(_ q: SearchQuery) async throws -> [Video] {
         var c = URLComponents(string: "https://www.pornhub.com/webmasters/search")!
         c.queryItems = [
@@ -80,6 +90,16 @@ struct PornhubProvider: ContentProvider {
 struct RedTubeProvider: ContentProvider {
     let id = "redtube"
     let displayName = "RedTube"
+
+    var nativeQuality: Bool { true }
+
+    /// Önce videonun kendisi (reklamsız, kalite seçimiyle); olmazsa sitenin gömülü oynatıcısı.
+    func playback(for video: Video) async throws -> PlaybackSource {
+        guard let embed = video.embedURL else { throw HTTPError.empty }
+        let variants = await DirectPlayback.pornhubFamily(embed: embed, referer: "https://www.redtube.com/")
+        if !variants.isEmpty { return .streams(variants, headers: ["Referer": "https://www.redtube.com/"]) }
+        return .embed(embed, referer: video.pageURL)
+    }
 
     func search(_ q: SearchQuery) async throws -> [Video] {
         var c = URLComponents(string: "https://api.redtube.com/")!

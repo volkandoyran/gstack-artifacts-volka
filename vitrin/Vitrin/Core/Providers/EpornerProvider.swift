@@ -5,6 +5,15 @@ import Foundation
 struct EpornerProvider: ContentProvider {
     let id = "eporner"
     let displayName = "Eporner"
+    var nativeQuality: Bool { true }
+
+    /// Önce videonun kendisi (reklamsız, kalite seçimiyle); olmazsa sitenin gömülü oynatıcısı.
+    func playback(for video: Video) async throws -> PlaybackSource {
+        guard let embed = video.embedURL else { throw HTTPError.empty }
+        let variants = await DirectPlayback.eporner(embed: embed)
+        if !variants.isEmpty { return .streams(variants, headers: ["Referer": "https://www.eporner.com/"]) }
+        return .embed(embed, referer: video.pageURL)
+    }
 
     struct Response: Decodable { let videos: [Item] }
     struct Item: Decodable {

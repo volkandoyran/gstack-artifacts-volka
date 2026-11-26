@@ -87,3 +87,6 @@ select { background: var(--panel); border: 1px solid var(--line); border-radius:
 .install small { display: block; color: var(--muted); font-size: .78rem; }
 .install .btn { margin: 0; padding: 9px 16px; text-decoration: none; flex: none; }
 .install .icon { flex: none; width: 34px; height: 34px; }
+
+.note.list { padding-left: 1.2em; margin: 6px 0; }
+.note.list li { margin-bottom: 4px; }

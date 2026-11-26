@@ -262,7 +262,9 @@ function playerFrame(p) {
   return h('div', { class: 'frame' }, h('iframe', {
     src: p.source.embed, title: 'Oynatıcı', referrerpolicy: 'origin', allowfullscreen: true,
     allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture',
-    sandbox: p.guarded ? 'allow-scripts allow-same-origin allow-presentation allow-forms' : null,
+    // Gevşek modda da üst sayfaya gitme (siteye yönlendirme) izni hiçbir zaman verilmez.
+    sandbox: p.guarded ? 'allow-scripts allow-same-origin allow-presentation allow-forms'
+      : 'allow-scripts allow-same-origin allow-presentation allow-forms allow-popups',
   }));
 }
 
@@ -298,9 +300,9 @@ function playerNotes(p) {
   } else {
     out.push(h('p', { class: 'note' }, p.guarded
       ? 'Kaliteyi oynatıcıdaki ⚙ menüsünden seç. Site açılmaz; çıkış linkleri ve açılır pencereler engelli. '
-      : 'Korumasız mod (bu site için hatırlanır): oynatıcı açılır pencere açabilir. ',
+      : 'Gevşek mod (bu site için hatırlanır): oynatıcı açılır pencere açabilir, ama uygulamayı siteye götüremez. ',
       p.guarded
-        ? h('button', { class: 'link', type: 'button', onclick: () => setGuarded(p, false) }, 'Video açılmadıysa korumasız dene')
+        ? h('button', { class: 'link', type: 'button', onclick: () => setGuarded(p, false) }, 'Video açılmadıysa gevşek modu dene')
         : h('button', { class: 'link', type: 'button', onclick: () => setGuarded(p, true) }, 'Korumalı moda dön')));
   }
   return out;
@@ -355,6 +357,15 @@ function renderSettings() {
     h('div', { class: 'sheet-top' }, h('h2', { class: 'grow' }, 'Ayarlar'),
       h('button', { class: 'icon', type: 'button', 'aria-label': 'Kapat', onclick: () => { ui.settingsOpen = false; renderSettings(); browser.refresh(); } }, '✕')),
     h('div', { class: 'sheet-body' },
+      h('h3', {}, 'Reklam engelleyici'),
+      h('p', { class: 'note' }, 'Uygulamanın kendisinde reklam yok. Reklamlar yalnızca sitelerin gömülü oynatıcılarından gelir; bunlara karşı:'),
+      h('ul', { class: 'note list' },
+        h('li', {}, 'XVideos, XNXX, Doeda ve RedTube videoları telefonun kendi oynatıcısında açılır — reklamsız.'),
+        h('li', {}, 'Diğer sitelerin gömülü oynatıcıları korumalı çerçevede açılır: açılır pencereler, yeni sekme reklamları ve siteye yönlendirme engellenir.'),
+        h('li', {}, 'Oynatıcının içindeki reklamlar için isteğe bağlı reklam engelleyici DNS profili (telefonun tamamında çalışır).')),
+      h('a', { class: 'btn', href: 'reklamsiz-dns.mobileconfig' }, 'Reklam engelleyici DNS profilini kur'),
+      h('p', { class: 'note' }, 'Profil telefonun DNS\'ini şifreli olarak ücretsiz AdGuard DNS sunucusuna yönlendirir; reklam ve izleyici sunucuları engellenir, yetişkin siteler engellenmez. Kurulum: İzin Ver → Ayarlar → Profil İndirildi → Yükle. Aynı anda yalnızca bir DNS ayarı etkin olur: başka bir DNS profilin ya da VPN\'in varsa, hangisinin kullanılacağını Ayarlar → Genel → VPN ve Aygıt Yönetimi → DNS\'ten seçersin. Kaldırmak için aynı yerden profili sil.'),
+
       h('h3', {}, 'Filtreler'),
       h('label', { class: 'row' }, h('span', { class: 'grow' }, 'Yinelenenleri gizle'),
         h('select', { onchange: (e) => { store.update({ dedupeLevel: Number(e.target.value) }); renderSettings(); } },

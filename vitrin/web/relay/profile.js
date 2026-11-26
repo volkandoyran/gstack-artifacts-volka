@@ -40,3 +40,49 @@ export function buildProfile({ url, iconBase64, name = 'Vitrin' }) {
 </plist>
 `;
 }
+
+// İsteğe bağlı reklam engelleyici DNS profili: telefonun DNS'ini şifreli (DNS-over-HTTPS) olarak
+// AdGuard DNS'in ücretsiz "Default" sunucusuna yönlendirir. Bu sunucu reklam ve izleyici alan adlarını
+// engeller (gömülü oynatıcıların içindeki reklamlar dahil); yetişkin siteleri engellemez (o, ayrı
+// "Family" sunucusudur). Ayarlar > Genel > VPN ve Aygıt Yönetimi'nden kaldırılabilir.
+export const ADGUARD_DNS = {
+  url: 'https://dns.adguard-dns.com/dns-query',
+  addresses: ['94.140.14.14', '94.140.15.15', '2a10:50c0::ad1:ff', '2a10:50c0::ad2:ff'],
+};
+
+export function buildDnsProfile() {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadType</key><string>Configuration</string>
+  <key>PayloadVersion</key><integer>1</integer>
+  <key>PayloadIdentifier</key><string>app.vitrin.reklamsiz-dns</string>
+  <key>PayloadUUID</key><string>B7C1E2D3-5A4F-4B6C-9D8E-0F1A2B3C4D60</string>
+  <key>PayloadDisplayName</key><string>Reklam engelleyici DNS</string>
+  <key>PayloadDescription</key><string>Telefonun DNS'ini şifreli olarak AdGuard DNS (Default) sunucusuna yönlendirir; reklam ve izleyici alan adları engellenir. Başka bir ayarı değiştirmez.</string>
+  <key>PayloadOrganization</key><string>Uygulamalarım</string>
+  <key>PayloadRemovalDisallowed</key><false/>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key><string>com.apple.dnsSettings.managed</string>
+      <key>PayloadVersion</key><integer>1</integer>
+      <key>PayloadIdentifier</key><string>app.vitrin.reklamsiz-dns.ayar</string>
+      <key>PayloadUUID</key><string>B7C1E2D3-5A4F-4B6C-9D8E-0F1A2B3C4D61</string>
+      <key>PayloadDisplayName</key><string>AdGuard DNS (şifreli)</string>
+      <key>DNSSettings</key>
+      <dict>
+        <key>DNSProtocol</key><string>HTTPS</string>
+        <key>ServerURL</key><string>${ADGUARD_DNS.url}</string>
+        <key>ServerAddresses</key>
+        <array>
+${ADGUARD_DNS.addresses.map((a) => `          <string>${a}</string>`).join('\n')}
+        </array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>
+`;
+}

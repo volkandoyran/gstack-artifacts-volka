@@ -4,11 +4,11 @@
 //
 // Aracı neleri GEÇİRMEZ: videolar ve oynatıcılar (bunlar telefondan doğrudan yüklenir),
 // izin listesinde olmayan alan adları, GET/POST dışındaki istekler. Hiçbir şey saklanmaz, kayıt tutulmaz.
-import { buildProfile } from './profile.js';
+import { buildProfile, buildDnsProfile } from './profile.js';
 import { buildSource } from './ipa.js';
 
 const BUILT_IN_HOSTS = [
-  'www.pornhub.com', 'api.redtube.com', 'www.xvideos.com', 'www.xnxx.com', 'www.eporner.com',
+  'www.pornhub.com', 'api.redtube.com', 'embed.redtube.com', 'www.xvideos.com', 'www.xnxx.com', 'www.eporner.com',
   'www.doeda.com', 'doeda.com', 'doe.customcdn.org', 'www.doeda.one', 'doeda.one',
   // Doeda'nın oynatıcısı (Jet Player): yalnızca video adreslerini veren kaynak servisi için
   'www.canlitvnews3.xyz', 'canlitvnews3.xyz',
@@ -112,6 +112,9 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/r') return relay(request, env);
     if (url.pathname === '/img') return imageProxy(request, env);
+    if (url.pathname === '/reklamsiz-dns.mobileconfig') {
+      return new Response(buildDnsProfile(), { headers: { 'Content-Type': 'application/x-apple-aspen-config', 'Cache-Control': 'no-store', ...SECURITY } });
+    }
 
     if (url.pathname === '/vitrin.mobileconfig') {
       const icon = await env.ASSETS.fetch(new Request(new URL('/apple-touch-icon.png', url)));

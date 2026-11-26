@@ -10,7 +10,7 @@ import { isBlocked, isAllowed, isAnimated, sanitize } from '../site/core/safety.
 import { DuplicateFilter, signature } from '../site/core/dedupe.js';
 import { bilingual, CATEGORIES } from '../site/core/catalog.js';
 import { planJobs, interleave, sortVideos } from '../site/core/planner.js';
-import { eporner, pornhub, redtube, xvideos, xnxx, parseXSearch, parseXStreams, parseJetSources, parseWordPress, findPlayer, wordpress, customSite, DOEDA, DOEDA_ONE, builtInProviders } from '../site/core/providers.js';
+import { eporner, pornhub, redtube, xvideos, xnxx, parseXSearch, parseXStreams, parseJetSources, parseQualityList, parseWordPress, findPlayer, wordpress, customSite, DOEDA, DOEDA_ONE, builtInProviders } from '../site/core/providers.js';
 import { createNet, RelayNeededError, describeError } from '../site/core/net.js';
 import { createStore } from '../site/core/store.js';
 import { createBrowser } from '../site/core/browse.js';
@@ -285,4 +285,21 @@ test('gerçek site yanıtları (VITRIN_SAMPLES verilirse)', { skip: !samples }, 
   const normal = new DuplicateFilter(1).admit(all), strict = new DuplicateFilter(2).admit(all);
   console.log(`  gerçek karışım: ${all.length} video → normal ${normal.length}, sıkı ${strict.length}`);
   assert.ok(strict.length <= normal.length && normal.length > all.length * 0.75);
+});
+
+test('RedTube reklamsız oynatma: kalite listesi aracıdan alınır, yoksa gömülü', async () => {
+  const embedHTML = '<script>var f={"mediaDefinitions":[{"format":"hls","videoUrl":"\\/media\\/hls?s=a","remote":true},{"format":"mp4","videoUrl":"\\/media\\/mp4?s=b","remote":true}],"x":"]"};</script>';
+  const list = '[{"quality":"240","videoUrl":"https://ev-ph.rdtcdn.com/240.mp4?h=1"},{"quality":"480","videoUrl":"https://ev-ph.rdtcdn.com/480.mp4"}]';
+  const calls = [];
+  const net = createNet({ relayBase: 'https://app.example/r', fetchImpl: async (url) => {
+    calls.push(decodeURIComponent(url));
+    return new Response(url.includes('media%2Fmp4') ? list : embedHTML);
+  } });
+  const v = { embedURL: 'https://embed.redtube.com/?id=309' };
+  const src = await redtube.playback(v, net);
+  assert.deepEqual(src.videos.map((x) => x.label), ['480p', '240p']);
+  assert.equal(src.fallback, v.embedURL);
+  assert.ok(calls[1].includes('u=https://embed.redtube.com/media/mp4?s=b'), calls[1]);
+  assert.deepEqual(await redtube.playback(v, createNet({ fetchImpl: async () => new Response(embedHTML) })), { embed: v.embedURL }, 'aracı yoksa gömülü');
+  assert.deepEqual(parseQualityList('<html>'), []);
 });
