@@ -50,6 +50,12 @@ export function createNet({ relayBase = null, fetchImpl = (...a) => fetch(...a) 
       return `${net.relayBase.replace(/\/r$/, '/img')}?u=${encodeURIComponent(url)}`;
     },
 
+    /** Türk sitelerinin video aracısı (yalnızca o sitelerin video sunucuları; aracı yoksa null). */
+    videoProxyURL(url, referer) {
+      if (!url || !net.relayBase) return null;
+      return `${net.relayBase.replace(/\/r$/, '/v')}?u=${encodeURIComponent(url)}&ref=${encodeURIComponent(referer)}`;
+    },
+
     /** Şifresiz (http) görseller https sayfada yüklenemez; aracı varsa oradan geçirilir. */
     asset(url) {
       if (!url) return url;

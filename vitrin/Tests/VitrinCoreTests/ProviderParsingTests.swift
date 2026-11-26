@@ -194,6 +194,16 @@ final class ProviderParsingTests: XCTestCase {
         XCTAssertNil(WordPressProvider.findPlayer(html: #"<iframe src="https://www.googletagmanager.com/ns.html"></iframe>"#, pageURL: page))
     }
 
+    func testJetPlayerConfig() {
+        let html = "<script>var baseURL = 'https://jetplayer.net/jet/'; getPhiPlayer(hash,'mp4',\"0\");</script>"
+        let c = WordPressProvider.jetPlayerConfig(html: html)
+        XCTAssertEqual(c.base?.absoluteString, "https://jetplayer.net/jet/")
+        XCTAssertEqual(c.alternative, "mp4")
+        let none = WordPressProvider.jetPlayerConfig(html: "<html>izin verilmeyen alan adı</html>")
+        XCTAssertNil(none.base)
+        XCTAssertNil(none.alternative)
+    }
+
     func testJetSources() {
         let ok = #"{"status":"true","source":[{"file":"https:\/\/cdn.example\/v\/480.mp4","label":"480p","type":"mp4"},{"file":"https:\/\/cdn.example\/v\/720.mp4","label":"720p HD","type":"mp4"}],"image":"x","alternative":"b"}"#
         let s = WordPressProvider.parseJetSources(Data(ok.utf8))

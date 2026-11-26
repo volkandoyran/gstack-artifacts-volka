@@ -238,6 +238,13 @@ export function findPlayer(html, pageURL) {
   return null;
 }
 
+/** Jet Player oynatıcı sayfası: kaynak servisinin adresi ve ilk denenecek kaynak. */
+export function parseJetConfig(html) {
+  const base = (/baseURL\s*=\s*'(https?:\/\/[^']+)'/.exec(html) || [])[1] || null;
+  const alternative = (/getPhiPlayer\(\s*hash\s*,\s*'([^']*)'/.exec(html) || [])[1] || null;
+  return { base, alternative };
+}
+
 /** Jet Player kaynak yanıtı: {"source":[{"file":…,"label":"720p"}], "iframe":…, "status":…, "alternative":…} */
 export function parseJetSources(text) {
   let obj;
@@ -305,13 +312,19 @@ export function wordpress(site) {
       const jet = /\/play\.php\?(?:.*&)?vid=([0-9a-z]+)/i.exec(player.embed);
       if (jet) {
         try {
-          const api = new URL('ajax_sources.php', player.embed).href;
-          let alternative = 'ankacdn';
+          // Oynatıcı sayfası (bazıları yalnızca sitenin kendi sayfasından açılır) kaynak servisini ve ilk kaynağı söyler.
+          let config = {};
+          try { config = parseJetConfig(await net.text(player.embed, { relay: true, referer: v.pageURL })); } catch { /* varsayılanlar */ }
+          const api = new URL('ajax_sources.php', config.base || player.embed).href;
+          let alternative = config.alternative || 'ankacdn';
           for (let ord = 0; ord < 3; ord++) {
             const res = parseJetSources(await net.text(api, { relay: true, method: 'POST', referer: player.embed,
               form: { vid: jet[1], alternative, ord: String(ord) } }));
             if (res.iframe) return { embed: res.iframe };
-            if (res.videos.length) return { videos: res.videos, fallback: player.embed };
+            // Video dosyaları yalnızca oynatıcı sayfasından istenirse açılıyor (Referer); tarayıcı bunu
+            // gönderemediği için dosya, bu iki sitenin video sunucularıyla sınırlı video aracısından geçer.
+            const videos = res.videos.map((x) => ({ ...x, url: net.videoProxyURL(x.url, player.embed) })).filter((x) => x.url);
+            if (videos.length) return { videos, fallback: player.embed };
             if (!res.failed || !res.alternative) break;
             alternative = res.alternative;
           }

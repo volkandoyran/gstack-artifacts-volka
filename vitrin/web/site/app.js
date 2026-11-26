@@ -360,7 +360,7 @@ function renderSettings() {
       h('h3', {}, 'Reklam engelleyici'),
       h('p', { class: 'note' }, 'Uygulamanın kendisinde reklam yok. Reklamlar yalnızca sitelerin gömülü oynatıcılarından gelir; bunlara karşı:'),
       h('ul', { class: 'note list' },
-        h('li', {}, 'XVideos, XNXX, Doeda ve RedTube videoları telefonun kendi oynatıcısında açılır — reklamsız.'),
+        h('li', {}, 'XVideos, XNXX, RedTube, Doeda ve Doeda One videoları telefonun kendi oynatıcısında açılır — reklamsız.'),
         h('li', {}, 'Diğer sitelerin gömülü oynatıcıları korumalı çerçevede açılır: açılır pencereler, yeni sekme reklamları ve siteye yönlendirme engellenir.'),
         h('li', {}, 'Oynatıcının içindeki reklamlar için isteğe bağlı reklam engelleyici DNS profili (telefonun tamamında çalışır).')),
       h('a', { class: 'btn', href: 'reklamsiz-dns.mobileconfig' }, 'Reklam engelleyici DNS profilini kur'),
@@ -406,7 +406,7 @@ function renderSettings() {
         h('p', { class: 'err' })),
 
       h('h3', {}, 'Aracı (relay)'),
-      h('p', { class: 'note' }, `Durum: ${ui.relayStatus}. Tarayıcı, izin vermeyen sitelerin arama sonuçlarını doğrudan okuyamaz; bu istekler aracıdan geçer. Videolar ve oynatıcılar aracıdan geçmez, telefonundan doğrudan yüklenir. Uygulama aracıyla aynı adreste kuruluysa burayı boş bırak.`),
+      h('p', { class: 'note' }, `Durum: ${ui.relayStatus}. Tarayıcı, izin vermeyen sitelerin arama sonuçlarını doğrudan okuyamaz; bu istekler aracıdan geçer. Videolar ve oynatıcılar telefonundan doğrudan yüklenir; tek istisna, dosyalarını yalnızca kendi oynatıcılarına veren Türk siteleridir (Doeda, Doeda One): onların videosu aracıdan akar. Uygulama aracıyla aynı adreste kuruluysa burayı boş bırak.`),
       h('form', { class: 'stack', onsubmit: async (e) => {
         e.preventDefault();
         store.update({ relayURL: e.target.relay.value.trim() });

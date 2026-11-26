@@ -10,7 +10,7 @@ import { isBlocked, isAllowed, isAnimated, sanitize } from '../site/core/safety.
 import { DuplicateFilter, signature } from '../site/core/dedupe.js';
 import { bilingual, CATEGORIES } from '../site/core/catalog.js';
 import { planJobs, interleave, sortVideos } from '../site/core/planner.js';
-import { eporner, pornhub, redtube, xvideos, xnxx, parseXSearch, parseXStreams, parseJetSources, parseQualityList, parseWordPress, findPlayer, wordpress, customSite, DOEDA, DOEDA_ONE, builtInProviders } from '../site/core/providers.js';
+import { eporner, pornhub, redtube, xvideos, xnxx, parseXSearch, parseXStreams, parseJetSources, parseJetConfig, parseQualityList, parseWordPress, findPlayer, wordpress, customSite, DOEDA, DOEDA_ONE, builtInProviders } from '../site/core/providers.js';
 import { createNet, RelayNeededError, describeError } from '../site/core/net.js';
 import { createStore } from '../site/core/store.js';
 import { createBrowser } from '../site/core/browse.js';
@@ -302,4 +302,29 @@ test('RedTube reklamsız oynatma: kalite listesi aracıdan alınır, yoksa göm�
   assert.ok(calls[1].includes('u=https://embed.redtube.com/media/mp4?s=b'), calls[1]);
   assert.deepEqual(await redtube.playback(v, createNet({ fetchImpl: async () => new Response(embedHTML) })), { embed: v.embedURL }, 'aracı yoksa gömülü');
   assert.deepEqual(parseQualityList('<html>'), []);
+});
+
+test('Türk siteleri (Jet Player): ilk kaynak oynatıcı sayfasından okunur, video aracıdan akar', async () => {
+  const frame = 'https://jetplayer.net/jet/play.php?vid=8b6c';
+  const post = `<div id="video"><iframe src="${frame}"></iframe></div>`;
+  const player = "<script>var baseURL = 'https://jetplayer.net/jet/'; function x(){} getPhiPlayer(hash,'mp4',\"0\");</script>";
+  const sources = '{"status":"true","source":[{"file":"https://s1.jetplayer.net/2026/a.mp4","label":"HLS"}]}';
+  assert.deepEqual(parseJetConfig(player), { base: 'https://jetplayer.net/jet/', alternative: 'mp4' });
+  assert.deepEqual(parseJetConfig('<html>'), { base: null, alternative: null });
+  const calls = [];
+  const net = createNet({ relayBase: 'https://app.example/r', fetchImpl: async (url, init) => {
+    const u = decodeURIComponent(url); calls.push([u, init.method, init.body || '']);
+    if (u.includes('ajax_sources.php')) return new Response(sources);
+    if (u.includes('play.php')) return new Response(player);
+    return new Response(post);
+  } });
+  const src = await wordpress(DOEDA_ONE).playback({ pageURL: 'https://www.doeda.one/yazi/' }, net);
+  assert.equal(src.fallback, frame);
+  assert.equal(src.videos.length, 1);
+  assert.ok(src.videos[0].url.startsWith('https://app.example/v?u=https%3A%2F%2Fs1.jetplayer.net%2F2026%2Fa.mp4&ref='), src.videos[0].url);
+  const playerCall = calls.find(([u]) => u.includes('play.php'));
+  assert.ok(playerCall[0].includes('&ref=https://www.doeda.one/yazi/'), 'oynatıcı sayfası sitenin sayfası Referer olarak istenmeli');
+  const ajax = calls.find(([u]) => u.includes('ajax_sources.php'));
+  assert.ok(ajax[0].includes('u=https://jetplayer.net/jet/ajax_sources.php'), ajax[0]);
+  assert.match(String(ajax[2]), /alternative=mp4/);
 });

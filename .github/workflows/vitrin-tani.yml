@@ -83,6 +83,19 @@ jobs:
                               s3, c3, _ = get(f, ref=frame, extra={'Range': 'bytes=0-1023'})
                               s4, c4, _ = get(f, extra={'Range': 'bytes=0-1023'})
                               log('  dosya (Referer=oynatıcı):', s3, c3.split(';')[0], '| dosya (Referer yok):', s4, c4.split(';')[0])
+                              # Yayındaki uygulamanın yolu: oynatıcı sayfası ve kaynak isteği aracıdan, video video aracısından
+                              APP = 'https://vitrin.vitrin-web.workers.dev'
+                              q = urllib.parse.quote
+                              s5, _, fh = get(f"{APP}/r?u={q(frame, safe='')}&ref={q(link, safe='')}")
+                              log('  [yayın] oynatıcı sayfası aracıdan:', s5, 'izin hatası' if 'izin verilmeyen' in fh else 'tamam')
+                              s6, _, js6 = get(f"{APP}/r?u={q(api, safe='')}&ref={q(frame, safe='')}", data=data,
+                                               extra={'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'})
+                              ok6 = 'source' in js6
+                              log('  [yayın] kaynak isteği aracıdan:', s6, 'video listesi var' if ok6 else js6[:120])
+                              if ok6:
+                                  f6 = json.loads(js6)['source'][0]['file']; f6 = 'https:' + f6 if f6.startswith('//') else f6
+                                  s7, c7, _ = get(f"{APP}/v?u={q(f6, safe='')}&ref={q(frame, safe='')}", extra={'Range': 'bytes=0-1023'})
+                                  log('  [yayın] video aracısı:', s7, c7.split(';')[0])
                           break
                       except Exception:
                           log(f'  kaynak isteği #{attempt+1}:', st, ct.split(';')[0], js[:160].replace('\n', ' '))

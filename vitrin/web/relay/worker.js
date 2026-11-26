@@ -11,7 +11,7 @@ const BUILT_IN_HOSTS = [
   'www.pornhub.com', 'api.redtube.com', 'embed.redtube.com', 'www.xvideos.com', 'www.xnxx.com', 'www.eporner.com',
   'www.doeda.com', 'doeda.com', 'doe.customcdn.org', 'www.doeda.one', 'doeda.one',
   // Doeda'nın oynatıcısı (Jet Player): yalnızca video adreslerini veren kaynak servisi için
-  'www.canlitvnews3.xyz', 'canlitvnews3.xyz',
+  'www.canlitvnews3.xyz', 'canlitvnews3.xyz', 'jetplayer.net', 'www.jetplayer.net',
 ];
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const SECURITY = { 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
@@ -100,6 +100,39 @@ export async function imageProxy(request, env, upstreamFetch = fetch) {
   return new Response(upstream.body, { status: 200, headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400', ...SECURITY } });
 }
 
+// Türk sitelerinin (Doeda, Doeda One) video dosyaları yalnızca oynatıcı sayfasından istenirse açılıyor
+// (Referer denetimi). Tarayıcı bu başlığı gönderemediği için bu dosyalar, yalnızca bu sitelerin video
+// sunucularıyla sınırlı bu aracıdan geçer. Başka hiçbir sitenin videosu geçmez; hiçbir şey saklanmaz.
+const VIDEO_HOST_SUFFIXES = ['videooplayer.xyz', 'jetplayer.net'];
+const VIDEO_REFERER_SUFFIXES = ['canlitvnews3.xyz', 'jetplayer.net'];
+const hostIn = (host, suffixes) => suffixes.some((s) => host === s || host.endsWith('.' + s));
+
+export async function videoProxy(request, env, upstreamFetch = fetch) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Yalnızca GET.' }, 405);
+  const params = new URL(request.url).searchParams;
+  let target, referer;
+  try { target = new URL(params.get('u') || ''); referer = new URL(params.get('ref') || ''); }
+  catch { return json({ error: 'Geçersiz adres.' }, 400); }
+  if (target.protocol !== 'https:' || !hostIn(target.hostname.toLowerCase(), VIDEO_HOST_SUFFIXES)
+      || !hostIn(referer.hostname.toLowerCase(), VIDEO_REFERER_SUFFIXES)) {
+    return json({ error: 'Video aracısı yalnızca Türk sitelerinin video sunucuları içindir.' }, 403);
+  }
+  const headers = { 'User-Agent': UA, 'Referer': referer.href, 'Accept': '*/*' };
+  const range = request.headers.get('Range');
+  if (range) headers['Range'] = range;
+  let upstream;
+  try { upstream = await upstreamFetch(target.href, { method: request.method, headers, redirect: 'follow' }); }
+  catch { return json({ error: `${target.hostname} adresine ulaşılamadı.` }, 502); }
+  const type = upstream.headers.get('Content-Type') || '';
+  if (upstream.ok && !/^video\//i.test(type) && !/octet-stream/i.test(type)) return json({ error: 'Yalnızca video dosyaları geçer.' }, 415);
+  const out = new Headers({ ...SECURITY, 'Cache-Control': 'private, no-store' });
+  for (const h of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Last-Modified', 'ETag']) {
+    const v = upstream.headers.get(h);
+    if (v) out.set(h, v);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers: out });
+}
+
 function toBase64(buffer) {
   const bytes = new Uint8Array(buffer);
   let binary = '';
@@ -112,6 +145,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/r') return relay(request, env);
     if (url.pathname === '/img') return imageProxy(request, env);
+    if (url.pathname === '/v') return videoProxy(request, env);
     if (url.pathname === '/reklamsiz-dns.mobileconfig') {
       return new Response(buildDnsProfile(), { headers: { 'Content-Type': 'application/x-apple-aspen-config', 'Cache-Control': 'no-store', ...SECURITY } });
     }

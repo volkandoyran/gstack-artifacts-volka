@@ -174,6 +174,13 @@ struct WordPressProvider: ContentProvider {
         return c.url ?? url
     }
 
+    /// Oynatıcı sayfasından kaynak servisinin adresi (`var baseURL = '…'`) ve ilk kaynak (`getPhiPlayer(hash,'mp4',"0")`).
+    static func jetPlayerConfig(html: String) -> (base: URL?, alternative: String?) {
+        let base = Rx.first(#"baseURL\s*=\s*'(https?://[^']+)'"#, in: html).flatMap { URL(string: $0[1]) }
+        let alternative = Rx.first(#"getPhiPlayer\(\s*hash\s*,\s*'([^']*)'"#, in: html)?[1]
+        return (base, alternative?.isEmpty == false ? alternative : nil)
+    }
+
     /// "Jet Player" (doeda vb.) kaynak yanıtı: {"status":…, "source":[{"file":…, "label":"720p"}], "iframe":…, "alternative":…}
     struct JetSources: Equatable {
         var variants: [StreamVariant] = []
@@ -225,9 +232,17 @@ struct WordPressProvider: ContentProvider {
             let headers = ["Referer": frame.absoluteString,
                            "Origin": "\(frame.scheme ?? "https")://\(frame.host ?? "")",
                            "X-Requested-With": "XMLHttpRequest"]
+            // Oynatıcı sayfası kaynak servisinin adresini ve ilk denenecek kaynağı söyler. Bazı oynatıcılar
+            // (Doeda One) bu sayfayı yalnızca sitenin kendi sayfasından gelen isteklere açar (Referer).
+            var apiBase = base
             var alternative = "ankacdn"
+            if let frameHTML = try? await HTTP.text(frame, headers: ["Referer": page.absoluteString]) {
+                let config = Self.jetPlayerConfig(html: frameHTML)
+                if let b = config.base { apiBase = b }
+                if let a = config.alternative { alternative = a }
+            }
             for order in 0..<4 {
-                guard let data = try? await HTTP.postForm(URL(string: "ajax_sources.php", relativeTo: base)?.absoluteURL ?? base,
+                guard let data = try? await HTTP.postForm(URL(string: "ajax_sources.php", relativeTo: apiBase)?.absoluteURL ?? apiBase,
                                                           fields: [("vid", vid), ("alternative", alternative), ("ord", "\(order)")],
                                                           headers: headers) else { break }
                 let s = Self.parseJetSources(data)

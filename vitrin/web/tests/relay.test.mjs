@@ -1,7 +1,7 @@
 // Aracı (Cloudflare Worker) ve kurulum profili testleri.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { relay, imageProxy } from '../relay/worker.js';
+import worker, { relay, imageProxy, videoProxy } from '../relay/worker.js';
 import { buildProfile } from '../relay/profile.js';
 
 const APP = 'https://vitrin.example.workers.dev';
@@ -149,4 +149,26 @@ test('reklam engelleyici DNS profili: AdGuard DNS (Default, şifreli)', async ()
   assert.ok(xml.includes('<key>ServerURL</key><string>https://dns.adguard-dns.com/dns-query</string>'));
   assert.ok(!xml.includes('family'), 'yetişkin siteleri engelleyen aile sunucusu kullanılmamalı');
   for (const a of ['94.140.14.14', '94.140.15.15', '2a10:50c0::ad1:ff', '2a10:50c0::ad2:ff']) assert.ok(xml.includes(`<string>${a}</string>`), a);
+});
+
+test('video aracısı: yalnızca Türk sitelerinin video sunucuları, Referer ve Range iletilir', async () => {
+  const calls = [];
+  const up = async (url, init) => { calls.push({ url, init }); return new Response('xx', { status: 206, headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-1/100', 'Content-Length': '2', 'Accept-Ranges': 'bytes' } }); };
+  const q = (u, ref) => '/v?u=' + encodeURIComponent(u) + '&ref=' + encodeURIComponent(ref);
+  const ok = await videoProxy(req(q('https://cdn2.videooplayer.xyz/mp4/a.mp4', 'https://www.canlitvnews3.xyz/player/play.php?vid=1'), { headers: { Range: 'bytes=0-1' } }), {}, up);
+  assert.equal(ok.status, 206);
+  assert.equal(ok.headers.get('Content-Range'), 'bytes 0-1/100');
+  assert.equal(ok.headers.get('Content-Type'), 'video/mp4');
+  assert.equal(calls[0].init.headers.Referer, 'https://www.canlitvnews3.xyz/player/play.php?vid=1');
+  assert.equal(calls[0].init.headers.Range, 'bytes=0-1');
+  assert.equal((await videoProxy(req(q('https://s1.jetplayer.net/2026/a.mp4', 'https://jetplayer.net/jet/play.php?vid=2')), {}, up)).status, 206);
+
+  for (const [u, ref] of [['https://www.xvideos.com/a.mp4', 'https://www.canlitvnews3.xyz/'], ['https://cdn2.videooplayer.xyz/a.mp4', 'https://evil.example/'],
+    ['http://cdn2.videooplayer.xyz/a.mp4', 'https://jetplayer.net/'], ['https://videooplayer.xyz.evil.example/a.mp4', 'https://jetplayer.net/']]) {
+    assert.equal((await videoProxy(req(q(u, ref)), {}, up)).status, 403, u);
+  }
+  assert.equal(calls.length, 2, 'izinsiz adreslere istek gitmemeli');
+  assert.equal((await videoProxy(req(q('https://cdn2.videooplayer.xyz/a.mp4', 'https://jetplayer.net/'), { method: 'POST', body: 'x' }), {}, up)).status, 405);
+  const html = async () => new Response('<html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+  assert.equal((await videoProxy(req(q('https://cdn2.videooplayer.xyz/a.mp4', 'https://jetplayer.net/')), {}, html)).status, 415);
 });
