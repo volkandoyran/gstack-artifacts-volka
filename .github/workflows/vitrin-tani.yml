@@ -1,0 +1,90 @@
+name: Vitrin tanı — Türk siteleri
+
+# Doeda ve Doeda One oynatıcılarının video adreslerini nasıl verdiğini adım adım dener
+# (yazı sayfası -> oynatıcı sayfası -> kaynak isteği). Video adresleri kısaltılarak yazılır.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "claude/**" ]
+    paths: [ ".github/workflows/vitrin-tani.yml" ]
+
+permissions:
+  contents: read
+
+jobs:
+  tani:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Oynatıcıları dene
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request, urllib.parse, http.cookiejar
+          UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+          out = []
+          def log(*a):
+              line = ' '.join(str(x) for x in a); print(line); out.append(line)
+          def short(u): return re.sub(r'(\?.{0,40}).*', r'\1…', u)[:140]
+
+          for site in ('http://www.doeda.com', 'https://www.doeda.one'):
+              log(f'\n## {site}')
+              jar = http.cookiejar.CookieJar()
+              op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+              def get(url, ref=None, data=None, extra=None):
+                  h = {'User-Agent': UA, 'Accept-Language': 'tr-TR,tr;q=0.9'}
+                  if ref: h['Referer'] = ref
+                  if extra: h.update(extra)
+                  req = urllib.request.Request(url, data=data, headers=h)
+                  try:
+                      with op.open(req, timeout=25) as r:
+                          return r.status, r.headers.get('Content-Type', ''), r.read().decode('utf-8', 'replace')
+                  except urllib.error.HTTPError as e:
+                      return e.code, e.headers.get('Content-Type', ''), e.read().decode('utf-8', 'replace')
+                  except Exception as e:
+                      return 0, '', str(e)
+              st, ct, body = get(f'{site}/wp-json/wp/v2/posts?per_page=2&_fields=link')
+              links = [p['link'] for p in json.loads(body)] if st == 200 else []
+              log('yazılar:', st, len(links))
+              for link in links[:2]:
+                  st, ct, page = get(link)
+                  frames = re.findall(r'<iframe[^>]*\b(?:data-lazy-src|data-src|src)="([^"]+)"', page)
+                  frames = [f for f in frames if 'play' in f or 'embed' in f or 'player' in f]
+                  og = re.findall(r'<meta property="og:video(?::url)?" content="([^"]+)"', page)
+                  log('- yazı', st, '| iframe:', [short(f) for f in frames], '| og:video:', [short(x) for x in og])
+                  frame = (frames or og or [None])[0]
+                  if not frame: continue
+                  if frame.startswith('//'): frame = 'https:' + frame
+                  st, ct, fhtml = get(frame, ref=link)
+                  log('  oynatıcı sayfası (Referer=yazı):', st, ct.split(';')[0], len(fhtml), 'bayt', '| izin hatası' if 'izin verilmeyen' in fhtml else '')
+                  st2, _, fhtml2 = get(frame)
+                  log('  oynatıcı sayfası (Referer yok):', st2, 'izin hatası' if 'izin verilmeyen' in fhtml2 else len(fhtml2))
+                  base = re.search(r"baseURL\s*=\s*'([^']+)'", fhtml)
+                  first = re.search(r"getPhiPlayer\(hash,\s*'([^']*)'\s*,\s*\"?(\d+)\"?\)", fhtml)
+                  vid = re.search(r"var hash = '([0-9a-f]+)'", fhtml) or re.search(r'vid=([0-9a-f]+)', frame)
+                  log('  baseURL:', base.group(1) if base else None, '| ilk alternatif:', first.group(1) if first else None, '| vid:', bool(vid))
+                  if not (base and vid):
+                      log('  oynatıcı içinden ipuçları:', sorted(set(re.findall(r'(?:url|src)\s*[:=]\s*["\']([^"\']{8,80})["\']', fhtml)))[:8])
+                      continue
+                  api = urllib.parse.urljoin(base.group(1), 'ajax_sources.php')
+                  alt = first.group(1) if first else 'ankacdn'
+                  for attempt, (ref, origin) in enumerate([(frame, None), (frame, re.match(r'https?://[^/]+', frame).group(0))]):
+                      data = urllib.parse.urlencode({'vid': vid.group(1), 'alternative': alt, 'ord': '0'}).encode()
+                      extra = {'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'}
+                      if origin: extra['Origin'] = origin
+                      st, ct, js = get(api, ref=ref, data=data, extra=extra)
+                      try:
+                          o = json.loads(js)
+                          src = o.get('source')
+                          files = [(s.get('label'), short(s.get('file', ''))) for s in src] if isinstance(src, list) else src
+                          ip_in = any(re.search(r'\d+\.\d+\.\d+\.\d+', s.get('file', '')) for s in src) if isinstance(src, list) else None
+                          log(f'  kaynak isteği #{attempt+1} (Origin={bool(origin)}):', st, '| status:', o.get('status'), '| iframe:', short(o.get('iframe') or ''), '| alternatif:', o.get('alternative'), '| dosyalar:', files, '| adreste IP:', ip_in)
+                          if isinstance(src, list) and src:
+                              f = src[0]['file']; f = 'https:' + f if f.startswith('//') else f
+                              s3, c3, _ = get(f, ref=frame, extra={'Range': 'bytes=0-1023'})
+                              s4, c4, _ = get(f, extra={'Range': 'bytes=0-1023'})
+                              log('  dosya (Referer=oynatıcı):', s3, c3.split(';')[0], '| dosya (Referer yok):', s4, c4.split(';')[0])
+                          break
+                      except Exception:
+                          log(f'  kaynak isteği #{attempt+1}:', st, ct.split(';')[0], js[:160].replace('\n', ' '))
+          open(os.environ['GITHUB_STEP_SUMMARY'], 'a').write('## Türk siteleri tanısı\n```\n' + '\n'.join(out) + '\n```\n')
+          PY
