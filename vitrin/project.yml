@@ -13,8 +13,8 @@ targets:
       path: Vitrin/Info.plist
       properties:
         CFBundleDisplayName: Vitrin
-        CFBundleShortVersionString: "1.2"
-        CFBundleVersion: "3"
+        CFBundleShortVersionString: "1.3"
+        CFBundleVersion: "3"   # derlemede iş akışının çalışma numarasıyla değiştirilir
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations:

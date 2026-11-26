@@ -118,7 +118,12 @@ jobs:
           swift --version
 
       - name: Xcode projesini üret (XcodeGen)
+        env:
+          YAPI: ${{ github.run_number }}
         run: |
+          # Yapı numarası her derlemede artar; SideStore/AltStore yeni IPA'yı güncelleme olarak görür.
+          sed -i '' -E "s/CFBundleVersion: \"[0-9]+\"/CFBundleVersion: \"$YAPI\"/" project.yml
+          grep -n "CFBundleVersion" project.yml
           brew install xcodegen
           xcodegen generate
 
