@@ -116,8 +116,11 @@ jobs:
           out = []
           def log(*a):
               line = ' '.join(str(x) for x in a); print(line); out.append(line)
+          # Cloudflare, varsayılan "Python-urllib" kimliğini kenarda (Worker'dan önce) 1010 ile reddeder;
+          # telefonun gönderdiği gibi bir tarayıcı kimliği kullanılır.
+          UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
           def get(path, headers=None, data=None):
-              req = urllib.request.Request(APP + path, data=data, headers=headers or {})
+              req = urllib.request.Request(APP + path, data=data, headers={'User-Agent': UA, **(headers or {})})
               try:
                   with urllib.request.urlopen(req, timeout=30) as r:
                       return r.status, r.headers, r.read()
@@ -147,11 +150,14 @@ jobs:
               ('kimlik bilgili adres', '/r?u=' + q('https://a:b@www.xvideos.com/'), 403),
               ('görsel aracısı yabancı alan', '/img?u=' + q('https://example.com/a.jpg'), 403),
           ]:
-              st, _, _ = get(path)
-              bad += st != want
-              log(f'{"TAMAM" if st == want else "SORUN"} {label}: {st} (beklenen {want})')
+              st, h, body = get(path)
+              ours = 'application/json' in h.get('Content-Type', '')   # Cloudflare'in kendi engeli değil, aracının yanıtı
+              ok = st == want and ours
+              bad += not ok
+              log(f'{"TAMAM" if ok else "SORUN"} {label}: {st} (beklenen {want}) {body[:90].decode("utf-8", "replace")}')
           st, h, _ = get('/r?u=' + q('https://www.xvideos.com/'), headers={'Sec-Fetch-Site': 'cross-site'})
-          log(f'{"TAMAM" if st == 403 else "SORUN"} başka siteden istek: {st}'); bad += st != 403
+          ok = st == 403 and 'application/json' in h.get('Content-Type', '')
+          log(f'{"TAMAM" if ok else "SORUN"} başka siteden istek: {st}'); bad += not ok
           st, h, _ = get('/')
           csp = h.get('Content-Security-Policy', '')
           log(f'{"TAMAM" if "frame-ancestors" in csp else "SORUN"} uygulama CSP: {csp[:60]}…'); bad += 'frame-ancestors' not in csp
