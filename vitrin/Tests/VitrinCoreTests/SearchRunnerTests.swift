@@ -129,3 +129,48 @@ private final class MutableClock: @unchecked Sendable {
     var now: Date { lock.lock(); defer { lock.unlock() }; return value }
     func advance(_ s: TimeInterval) { lock.lock(); value += s; lock.unlock() }
 }
+
+final class RecentAndSearchHistoryTests: XCTestCase {
+    func testCompactNumbersAreTurkish() {
+        XCTAssertEqual(Fmt.compact(800), "800")
+        XCTAssertEqual(Fmt.compact(1_500), "1,5 B")
+        XCTAssertEqual(Fmt.compact(90_000), "90 B")
+        XCTAssertEqual(Fmt.compact(123_456), "123 B")
+        XCTAssertEqual(Fmt.compact(1_200_000), "1,2 Mn")
+        XCTAssertEqual(Fmt.compact(3_000_000_000), "3 Mr")
+    }
+
+    func testResumePositionAndHistory() async {
+        let suite = "vitrin.tests.\(UUID().uuidString)"
+        await MainActor.run {
+            guard let defaults = UserDefaults(suiteName: suite) else { return XCTFail("UserDefaults açılamadı") }
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let a = Video(providerID: "xvideos", remoteID: "1", title: "A", durationSec: 600)
+            let b = Video(providerID: "xnxx", remoteID: "2", title: "B", durationSec: 0)
+            let store = RecentStore(defaults: defaults)
+            store.save(a, position: 5, duration: 600)
+            XCTAssertEqual(store.resumePosition(for: a), 0, "ilk 10 sn kaldığı yer sayılmaz")
+            store.save(a, position: 125.7, duration: 600)
+            XCTAssertEqual(store.resumePosition(for: a), 125)
+            XCTAssertEqual(store.progress(for: a), 125.0 / 600, accuracy: 0.001)
+            store.save(b, position: 40, duration: .nan)
+            XCTAssertEqual(store.entries.map(\.video.id), ["xnxx:2", "xvideos:1"], "en son izlenen başta, tekil")
+            XCTAssertEqual(store.resumePosition(for: b), 40, "süre bilinmese de kaldığı yer")
+            store.save(a, position: 590, duration: 600)
+            XCTAssertEqual(store.resumePosition(for: a), 0, "bitmek üzereyse baştan")
+            XCTAssertEqual(RecentStore(defaults: defaults).entries.count, 2, "kalıcı")
+            for i in 0..<70 { store.save(Video(providerID: "x", remoteID: "\(i)", title: "t"), position: 0, duration: 0) }
+            XCTAssertEqual(store.entries.count, RecentStore.limit)
+            store.clear()
+            XCTAssertTrue(RecentStore(defaults: defaults).entries.isEmpty)
+
+            let searches = SearchHistory(defaults: defaults)
+            for t in ["ofis", "  ", "Masaj", "OFİS", "a", "b", "c", "d", "e", "f", "g"] { searches.add(t) }
+            XCTAssertEqual(searches.items.count, SearchHistory.limit)
+            XCTAssertEqual(searches.items.first, "g")
+            XCTAssertEqual(searches.items.filter { $0.lowercased(with: Locale(identifier: "tr_TR")) == "ofis" }.count, 1)
+            searches.clear()
+            XCTAssertTrue(SearchHistory(defaults: defaults).items.isEmpty)
+        }
+    }
+}

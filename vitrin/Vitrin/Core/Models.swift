@@ -196,11 +196,19 @@ enum Fmt {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
+    /// Türkçe kısa sayı: 800, 1,5 B, 90 B, 1,2 Mn, 3 Mr (web: text.js compact ile aynı).
     static func compact(_ n: Int) -> String {
+        func fmt(_ x: Double, _ unit: String) -> String {
+            if x >= 100 { return "\(Int(x.rounded())) \(unit)" }
+            let r = (x * 10).rounded() / 10
+            let s = r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r).replacingOccurrences(of: ".", with: ",")
+            return "\(s) \(unit)"
+        }
         switch n {
-        case 1_000_000...: return String(format: "%.1fM", Double(n) / 1_000_000)
-        case 1_000...: return String(format: "%.1fB", Double(n) / 1_000)   // B = bin
-        default: return "\(n)"
+        case 1_000_000_000...: return fmt(Double(n) / 1_000_000_000, "Mr")
+        case 1_000_000...: return fmt(Double(n) / 1_000_000, "Mn")
+        case 1_000...: return fmt(Double(n) / 1_000, "B")
+        default: return "\(max(0, n))"
         }
     }
 }

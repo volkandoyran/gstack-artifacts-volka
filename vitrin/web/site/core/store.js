@@ -8,7 +8,7 @@ export function createStore(storage) {
   const write = (key, value) => { try { storage.setItem(key, JSON.stringify(value)); } catch { /* dolu / kapalı */ } };
 
   const DEFAULTS = { ageConfirmed: false, dedupeLevel: 1, hideWatched: false, disabled: [], customSites: [], relayURL: '', unguarded: [] };
-  const HISTORY_LIMIT = 4000, FAVORITE_LIMIT = 500;
+  const HISTORY_LIMIT = 4000, FAVORITE_LIMIT = 500, RECENT_LIMIT = 60, SEARCH_LIMIT = 8;
 
   let history = read('vitrin.history', []);
   let historySet = new Set(history);
@@ -29,7 +29,38 @@ export function createStore(storage) {
     },
     isWatched(v) { return keysFor(v).some((k) => historySet.has(k)); },
     get watchedCount() { return history.filter((k) => k.startsWith('id:')).length; },
-    clearHistory() { history = []; historySet = new Set(); write('vitrin.history', []); },
+    clearHistory() { history = []; historySet = new Set(); write('vitrin.history', []); write('vitrin.recent', []); },
+
+    // Son izlenenler ve kaldığı yer (Swift: RecentStore ile aynı kurallar)
+    get recent() { return read('vitrin.recent', []); },
+    /** Oynatma konumunu kaydeder; video listenin başına geçer. */
+    saveProgress(v, position = 0, duration = 0) {
+      const list = this.recent.filter((e) => e.video.id !== v.id);
+      list.unshift({ video: v, position: Math.max(0, Math.floor(position)), duration: Math.max(0, Math.floor(duration || v.durationSec || 0)), at: Date.now() });
+      write('vitrin.recent', list.slice(0, RECENT_LIMIT));
+    },
+    /** Kaldığı yer (saniye): yalnızca anlamlıysa (10 sn'den sonra, bitmeden 30 sn önce). */
+    resumePosition(v) {
+      const e = this.recent.find((x) => x.video.id === v.id);
+      if (!e || e.position < 10) return 0;
+      if (e.duration > 0 && e.position > e.duration - 30) return 0;
+      return e.position;
+    },
+    /** 0...1 arası ilerleme (bilinmiyorsa 0). */
+    progress(v) {
+      const e = this.recent.find((x) => x.video.id === v.id);
+      return e && e.duration > 0 ? Math.min(1, e.position / e.duration) : 0;
+    },
+
+    // Son aramalar (en yeni başta, büyük/küçük harf duyarsız tekil)
+    get searches() { return read('vitrin.searches', []); },
+    addSearch(text) {
+      const t = String(text || '').trim().slice(0, 80);
+      if (!t) return;
+      const list = this.searches.filter((x) => x.toLocaleLowerCase('tr') !== t.toLocaleLowerCase('tr'));
+      write('vitrin.searches', [t].concat(list).slice(0, SEARCH_LIMIT));
+    },
+    clearSearches() { write('vitrin.searches', []); },
 
     // Favoriler: videonun kendisi saklanır (liste çevrimdışı da görünsün diye).
     get favorites() { return read('vitrin.favorites', []); },

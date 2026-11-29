@@ -63,10 +63,16 @@ export function clock(sec) {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
+/** Türkçe kısa sayı: 800, 1,5 B, 90 B, 1,2 Mn, 3 Mr (Swift: Fmt.compact ile aynı). */
 export function compact(n) {
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'B'; // B = bin
-  return String(n);
+  const fmt = (x, unit) => {
+    const s = x >= 100 ? String(Math.round(x)) : (Math.round(x * 10) / 10).toFixed(1).replace(/\.0$/, '').replace('.', ',');
+    return `${s} ${unit}`;
+  };
+  if (n >= 1e9) return fmt(n / 1e9, 'Mr');
+  if (n >= 1e6) return fmt(n / 1e6, 'Mn');
+  if (n >= 1e3) return fmt(n / 1e3, 'B');
+  return String(Math.max(0, Math.trunc(n || 0)));
 }
 
 /** "2026-11-13 22:22:15" ya da "2026-11-14T10:10:22" (UTC) -> ms */

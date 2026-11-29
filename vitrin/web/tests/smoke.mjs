@@ -3,6 +3,7 @@
 // Aracı kodu (relay/worker.js) aynen çalışır; yalnızca "dış dünya" sahtedir.
 //   node tests/smoke.mjs [ekran görüntüsü klasörü]
 import http from 'node:http';
+import zlib from 'node:zlib';
 import { readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +22,22 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 // ---------------------------------------------------------------- sahte veriler (başlıklar nötr)
 
 const thumb = (label, hue) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="hsl(${hue} 45% 32%)"/><text x="160" y="98" font-family="sans-serif" font-size="22" fill="#fff" text-anchor="middle">${label}</text></svg>`;
+// Görsel aracısı yalnızca raster görselleri geçirir (SVG betik taşıyabilir): aracıdan gelen sahte kapaklar PNG.
+function png(hue, w = 32, h = 18) {
+  const [r, g, b] = [hue % 256, (hue * 3) % 256, (hue * 7) % 256];
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (buf) => { let c = 0xffffffff; for (const x of buf) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const c = Buffer.alloc(4); c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set([r, g, b], y * (w * 3 + 1) + 1 + x * 3);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
 const hueOf = (s) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 7);
 
 const EPORNER = { videos: [
@@ -58,9 +75,9 @@ async function fakeUpstream(url) {
   if (u.hostname === 'www.xvideos.com') return respond(XVIDEOS, 'text/html');
   if (u.hostname === 'www.xnxx.com') return respond(XNXX, 'text/html');
   if (u.hostname === 'www.doeda.com' && u.pathname.startsWith('/wp-json/')) return respond(JSON.stringify(u.searchParams.get('page') === '1' ? DOEDA : []), 'application/json');
-  if (u.hostname === 'www.doeda.com' && u.pathname.endsWith('.jpeg')) return respond(thumb('Doeda', hueOf(u.pathname)), 'image/svg+xml');
+  if (u.hostname === 'www.doeda.com' && u.pathname.endsWith('.jpeg')) return respond(png(hueOf(u.pathname)), 'image/png');
   // Telefonun doğrudan erişemediği (engelli) görsel sunucusu: aracı üzerinden gelir
-  if (u.hostname.endsWith('phncdn.com')) return respond(thumb('aracı', 200), 'image/svg+xml');
+  if (u.hostname.endsWith('phncdn.com')) return respond(png(200), 'image/png');
   if (u.hostname === 'www.doeda.com' || u.hostname === 'www.doeda.one') return respond(DOEDA_PAGE, 'text/html');
   return new Response('yok', { status: 404 });
 }

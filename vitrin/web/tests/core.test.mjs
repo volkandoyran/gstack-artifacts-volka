@@ -448,3 +448,34 @@ test('http oynatıcı/video adresleri https\'e yükseltilir (yalnızca http suna
   assert.deepEqual(findPlayer('<iframe src="http://cdn.player.example/e/9"></iframe>', 'https://site.example/p'), { embed: 'https://cdn.player.example/e/9' });
   assert.deepEqual(findPlayer('<video src="http://files.example/a.mp4"></video>', 'https://site.example/p'), { video: 'https://files.example/a.mp4' });
 });
+
+test('Türkçe kısa sayılar (Swift Fmt.compact ile aynı)', async () => {
+  const { compact } = await import('../site/core/text.js');
+  assert.deepEqual([800, 1500, 90000, 123456, 1200000, 3e9].map(compact), ['800', '1,5 B', '90 B', '123 B', '1,2 Mn', '3 Mr']);
+});
+
+test('kaldığı yer, son izlenenler ve son aramalar (Swift RecentStore/SearchHistory ile aynı)', () => {
+  const store = createStore(memoryStorage());
+  const a = v('xvideos', '1', 'A', 600), b = v('xnxx', '2', 'B', 0);
+  store.saveProgress(a, 5, 600);
+  assert.equal(store.resumePosition(a), 0, 'ilk 10 sn kaldığı yer sayılmaz');
+  store.saveProgress(a, 125.7, 600);
+  assert.equal(store.resumePosition(a), 125);
+  assert.ok(Math.abs(store.progress(a) - 125 / 600) < 0.001);
+  store.saveProgress(b, 40, NaN);
+  assert.deepEqual(store.recent.map((e) => e.video.id), ['xnxx:2', 'xvideos:1']);
+  assert.equal(store.resumePosition(b), 40);
+  store.saveProgress(a, 590, 600);
+  assert.equal(store.resumePosition(a), 0, 'bitmek üzereyse baştan');
+  for (let i = 0; i < 70; i++) store.saveProgress(v('x', String(i), 't'), 0, 0);
+  assert.equal(store.recent.length, 60);
+  store.clearHistory();
+  assert.equal(store.recent.length, 0, 'geçmişi temizlemek son izlenenleri de siler');
+
+  for (const t of ['ofis', '  ', 'Masaj', 'OFİS', 'a', 'b', 'c', 'd', 'e', 'f', 'g']) store.addSearch(t);
+  assert.equal(store.searches.length, 8);
+  assert.equal(store.searches[0], 'g');
+  assert.equal(store.searches.filter((x) => x.toLocaleLowerCase('tr') === 'ofis').length, 1);
+  store.clearSearches();
+  assert.deepEqual(store.searches, []);
+});
