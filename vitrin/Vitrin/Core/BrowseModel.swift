@@ -75,7 +75,12 @@ enum FilterSettings {
     static var hideWatched: Bool { UserDefaults.standard.bool(forKey: hideWatchedKey) }
 }
 
-/// Tüm sağlayıcılarda paralel arama yapar; sonuçları birleştirir, süzer ve sıralar.
+/// Tüm sağlayıcılarda arama yapar; sonuçları birleştirir, süzer ve sıralar.
+/// Web sürümündeki createBrowser (browse.js) ile aynı kurallar:
+/// - kaynak başına en fazla 2 eşzamanlı istek, kısa süreli önbellek (SearchRunner)
+/// - yeni arama başlayınca eski aramanın görevi ve ağ istekleri iptal edilir
+/// - yeni sonuç vermeyen ya da hata veren kaynak-sorgu çifti sonraki sayfalarda tekrar sorulmaz
+/// - kaynak başına süre / sonuç / hata ölçülür
 @MainActor
 @Observable
 final class BrowseModel {
@@ -96,6 +101,8 @@ final class BrowseModel {
     /// Yapay zekânın son çevirisi hakkında kısa not
     private(set) var aiNote: String?
     private(set) var aiBusy = false
+    /// Kaynak adı -> son aramadaki durumu
+    private(set) var sourceStats: [String: SourceStat] = [:]
 
     private var page = 1
     private var canLoadMore = true
@@ -104,6 +111,10 @@ final class BrowseModel {
     private var dedupe = DuplicateFilter()
     private var aiTerms: (text: String, terms: BilingualTerms)?
     private var emptyStreak = 0
+    private var exhausted = Set<String>()
+    private var loadTask: Task<Void, Never>?
+    private let cache = SearchCache()
+    private static let maxEmptyPages = 3
 
     var visibleCategories: [AppCategory] {
         CategoryCatalog.all
@@ -114,6 +125,7 @@ final class BrowseModel {
     }
 
     func refresh() {
+        loadTask?.cancel()                       // eski aramanın istekleri de iptal edilir
         generation += 1
         page = 1
         videos = []
@@ -123,10 +135,18 @@ final class BrowseModel {
         hiddenDuplicates = 0
         hiddenWatched = 0
         canLoadMore = true
+        emptyStreak = 0
+        exhausted = []
         dedupe = DuplicateFilter(level: FilterSettings.dedupeLevel)
         if aiTerms?.text != freeText { aiNote = nil }
         let gen = generation
-        Task { await load(generation: gen) }
+        loadTask = Task { await load(generation: gen) }
+    }
+
+    /// Önbelleği boşaltıp baştan arar (Kaynak durumu > Yeniden dene).
+    func reload() {
+        cache.clear()
+        refresh()
     }
 
     func loadMoreIfNeeded(current v: Video) {
@@ -135,7 +155,7 @@ final class BrowseModel {
               idx >= videos.count - 6 else { return }
         page += 1
         let gen = generation
-        Task { await load(generation: gen) }
+        loadTask = Task { await load(generation: gen) }
     }
 
     /// Arama kutusundaki metni Gemini/GPT (yoksa sözlük) ile etiketlere çevirip arar.
@@ -171,28 +191,29 @@ final class BrowseModel {
             providers: ProviderRegistry.enabled(),
             selected: CategoryCatalog.all.filter { selected.contains($0.id) },
             free: freeTerms(), combine: combine, sort: sort, page: page)
+            .filter { !exhausted.contains(SearchRunner.jobKey($0)) }
 
-        var buckets = [[Video]](repeating: [], count: jobs.count)
+        let results = await SearchRunner.run(jobs, cache: cache)
+        guard gen == generation, !Task.isCancelled else { return }   // bu arada yeni arama başlamış
+
         var errors: [String: String] = [:]
-
-        await withTaskGroup(of: (Int, Result<[Video], Error>).self) { group in
-            for (i, job) in jobs.enumerated() {
-                group.addTask {
-                    do { return (i, .success(try await job.provider.search(job.query))) }
-                    catch { return (i, .failure(error)) }
-                }
+        var stats: [String: SourceStat] = [:]
+        var buckets: [[Video]] = []
+        for (job, r) in zip(jobs, results) {
+            let name = job.provider.displayName
+            var s = stats[name] ?? SourceStat(ms: 0, count: 0, error: nil, cached: true, at: Date())
+            s.ms = max(s.ms, r.ms); s.count += r.videos.count; s.cached = s.cached && r.cached
+            if let e = r.error { s.error = e; errors[name] = e }
+            stats[name] = s
+            // Yeni hiçbir video getirmeyen (ya da hata veren) iş tükenmiş sayılır; yenilemede tekrar denenir.
+            if r.error != nil || !r.videos.contains(where: { !seen.contains($0.id) }) {
+                exhausted.insert(SearchRunner.jobKey(job))
             }
-            for await (i, result) in group {
-                switch result {
-                case .success(let v): buckets[i] = v
-                case .failure(let e): errors[jobs[i].provider.displayName] = HTTP.describe(e)
-                }
-            }
+            buckets.append(r.videos)
         }
+        if !jobs.isEmpty { sourceStats.merge(stats) { _, new in new } }
 
-        guard gen == generation else { return }   // bu arada yeni arama başlamış
-
-        // 1) güvenlik  2) aynı kimlik  3) izlenenler  4) yinelenenler  5) sıralama
+        // 1) aynı kimlik  2) güvenlik  3) izlenenler  4) yinelenenler  5) sıralama
         // Daha önce görülmemiş kimlikler. Hiç yenisi yoksa (site aynı sayfayı tekrar veriyorsa) liste bitmiştir.
         let fresh = SearchPlanner.interleave(buckets).filter { seen.insert($0.id).inserted }
         var batch = fresh.filter { SafetyFilter.isAllowed($0) && !AnimatedFilter.isAnimated($0) }
@@ -208,7 +229,7 @@ final class BrowseModel {
         alternates = dedupe.alternates
         hiddenDuplicates = dedupe.hiddenCount
         failures.merge(errors) { _, new in new }
-        canLoadMore = !fresh.isEmpty
+        canLoadMore = !fresh.isEmpty && jobs.contains { !exhausted.contains(SearchRunner.jobKey($0)) }
 
         // Otomatik denemeler için (uygulama "-diagnostics" ile başlatılırsa): yalnızca sayılar, başlık yok.
         if ProcessInfo.processInfo.arguments.contains("-diagnostics") {
@@ -218,7 +239,7 @@ final class BrowseModel {
         }
 
         // Sayfanın tamamı süzüldüyse (hepsi yinelenen/izlenmiş) kullanıcı kaydırmadan sonrakini getir.
-        if batch.isEmpty, canLoadMore, emptyStreak < 3 {
+        if batch.isEmpty, canLoadMore, emptyStreak < Self.maxEmptyPages {
             emptyStreak += 1
             page += 1
             await load(generation: gen)

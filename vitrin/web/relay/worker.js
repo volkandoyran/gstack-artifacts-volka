@@ -2,8 +2,10 @@
 // (3) "aracı" (relay) görevi görür: tarayıcının CORS yüzünden doğrudan okuyamadığı arama
 // sayfalarını/API'lerini uygulama adına getirir.
 //
-// Aracı neleri GEÇİRMEZ: videolar ve oynatıcılar (bunlar telefondan doğrudan yüklenir),
-// izin listesinde olmayan alan adları, GET/POST dışındaki istekler. Hiçbir şey saklanmaz, kayıt tutulmaz.
+// Güvenlik modeli: aracı yalnızca izin listesindeki alan adlarına gider. Bu denetim yalnızca ilk
+// adrese değil, her HTTP yönlendirmesine de yeniden uygulanır (yönlendirmeleri fetch değil biz izleriz).
+// CORS yalnızca tarayıcıların başka sitelerden yanıtı okumasını engeller; asıl koruma izin listesidir.
+// Hiçbir şey saklanmaz, kayıt tutulmaz.
 import { buildProfile, buildDnsProfile } from './profile.js';
 import { buildSource } from './ipa.js';
 
@@ -13,125 +15,325 @@ const BUILT_IN_HOSTS = [
   // Doeda'nın oynatıcısı (Jet Player): yalnızca video adreslerini veren kaynak servisi için
   'www.canlitvnews3.xyz', 'canlitvnews3.xyz', 'jetplayer.net', 'www.jetplayer.net',
 ];
+// Yalnızca http sunan siteler. Diğer her yere yalnızca https ile gidilir ve https -> http yönlendirmesi reddedilir.
+const HTTP_ONLY_SUFFIXES = ['doeda.com', 'customcdn.org'];
+
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const SECURITY = { 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
+// Aracıdan geçen yabancı içerik (HTML, SVG …) bu sitenin adresinde açılsa bile betik çalıştıramaz.
+const PROXIED = { ...SECURITY, 'Content-Security-Policy': "default-src 'none'; sandbox" };
+
+export const LIMITS = {
+  timeoutMs: 15000,            // /r ve /img: istek + yanıt gövdesi için toplam süre
+  videoTimeoutMs: 20000,       // /v: yalnızca yanıt başlıkları gelene kadar (video akışı kesilmesin)
+  maxRedirects: 5,
+  maxPostBytes: 64 * 1024,     // Jet Player kaynak isteği birkaç yüz bayttır
+  maxRelayBytes: 8 * 1024 * 1024,
+  maxImageBytes: 10 * 1024 * 1024,
+};
 
 const list = (s) => String(s || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+const hostIn = (host, suffixes) => suffixes.some((s) => host === s || host.endsWith('.' + s));
 const json = (body, status = 200, headers = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...SECURITY, ...headers } });
 
+class RelayError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+// ---------------------------------------------------------------- adres denetimi
+
+/** Yerel ağ / bulut metadata / IP adresi gibi asla gidilmemesi gereken ana bilgisayar adları. */
+export function isPrivateHost(host) {
+  const h = host.toLowerCase().replace(/\.$/, '');
+  if (h.startsWith('[') || h.includes(':')) return true;                  // IPv6 sabit adres
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return true;                       // IPv4 sabit adres (URL bunları zaten normalleştirir)
+  if (!h.includes('.')) return true;                                        // localhost, intranet adları
+  return /(^|\.)(localhost|local|internal|intranet|lan|home|corp|localdomain|home\.arpa)$/.test(h)
+    || h === 'metadata.google.internal';
+}
+
+/**
+ * Bir hedef adresi politika ile denetler; sorun varsa Türkçe açıklama, yoksa null döndürür.
+ * policy = { allows(host), httpOK(host) }
+ */
+export function checkTarget(url, policy) {
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return 'Yalnızca http/https adresleri.';
+  if (url.username || url.password) return 'Kullanıcı adı/parola içeren adreslere izin verilmez.';
+  if (url.port !== '') return 'Standart dışı portlara izin verilmez.';
+  const host = url.hostname.toLowerCase();
+  if (isPrivateHost(host)) return 'Yerel ağ ve IP adreslerine izin verilmez.';
+  if (!policy.allows(host)) return `Bu alan adına izin verilmiyor: ${host}`;
+  if (url.protocol === 'http:' && !policy.httpOK(host)) return `${host} için yalnızca https kullanılabilir.`;
+  return null;
+}
+
+/**
+ * Yönlendirmeleri tek tek izleyerek getirir: her adımda hedef yeniden denetlenir, en fazla
+ * LIMITS.maxRedirects yönlendirme, döngü yok, https -> http yalnızca http sitelerine.
+ * 301/302 (POST) ve 303 yönlendirmelerinde tarayıcılar gibi GET'e geçilir ve gövde bırakılır;
+ * 307/308 metodu ve gövdeyi korur.
+ * Dönen yanıtın gövdesi okunmalı ya da iptal edilmelidir; `done()` zamanlayıcıyı temizler.
+ */
+export async function guardedFetch(start, init, { policy, upstreamFetch, timeoutMs, maxRedirects = LIMITS.maxRedirects }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const done = () => clearTimeout(timer);
+  let url = start, method = init.method || 'GET', body = init.body;
+  const headers = { ...init.headers };
+  const visited = new Set();
+  try {
+    for (let hop = 0; ; hop++) {
+      const problem = checkTarget(url, policy);
+      if (problem) throw new RelayError(403, problem);
+      const key = `${method} ${url.href}`;
+      if (visited.has(key)) throw new RelayError(508, 'Yönlendirme döngüsü.');
+      visited.add(key);
+
+      const res = await upstreamFetch(url.href, { ...init, method, headers, body, redirect: 'manual', signal: controller.signal });
+      const location = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get('Location') : null;
+      if (!location) return { res, done };
+      res.body?.cancel().catch(() => {});
+
+      if (hop >= maxRedirects) throw new RelayError(502, 'Çok fazla yönlendirme.');
+      let next;
+      try { next = new URL(location, url); } catch { throw new RelayError(502, 'Kaynak geçersiz bir yönlendirme döndürdü.'); }
+      if (url.protocol === 'https:' && next.protocol === 'http:' && !policy.httpOK(next.hostname.toLowerCase())) {
+        throw new RelayError(403, 'Güvenli bağlantıdan güvensiz bağlantıya yönlendirme reddedildi.');
+      }
+      if ((res.status === 303 && method !== 'HEAD') || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+        method = 'GET'; body = undefined;
+        delete headers['Content-Type']; delete headers['X-Requested-With'];
+      }
+      url = next;
+    }
+  } catch (e) {
+    done();
+    if (e instanceof RelayError) throw e;
+    if (controller.signal.aborted) throw new RelayError(504, `${start.hostname} zamanında yanıt vermedi.`);
+    throw new RelayError(502, `${start.hostname} adresine ulaşılamadı.`);
+  }
+}
+
+/** Yanıt gövdesini en fazla `max` bayt geçirecek şekilde sarar; bittiğinde `onEnd` çağrılır. */
+function limitedBody(res, max, onEnd) {
+  const declared = Number(res.headers.get('Content-Length'));
+  if (declared > max) {
+    res.body?.cancel().catch(() => {});
+    onEnd();
+    throw new RelayError(502, 'Kaynağın yanıtı çok büyük.');
+  }
+  if (!res.body) { onEnd(); return null; }
+  let total = 0;
+  return res.body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      total += chunk.byteLength;
+      if (total > max) { onEnd(); controller.error(new Error('Yanıt sınırı aşıldı')); }
+      else controller.enqueue(chunk);
+    },
+    flush() { onEnd(); },
+  }));
+}
+
+/** İstek gövdesini en fazla `max` bayt okur (fazlası 413). */
+async function readLimited(request, max) {
+  if (Number(request.headers.get('Content-Length')) > max) throw new RelayError(413, 'İstek gövdesi çok büyük.');
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) { await reader.cancel().catch(() => {}); throw new RelayError(413, 'İstek gövdesi çok büyük.'); }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+  return out;
+}
+
+function parseTarget(raw) {
+  try { return new URL(raw || ''); } catch { throw new RelayError(400, 'Geçersiz adres.'); }
+}
+
+function validReferer(raw) {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return /^https?:$/.test(u.protocol) && !u.username && !u.password ? u.href : null;
+  } catch { return null; }
+}
+
+// ---------------------------------------------------------------- CORS
+
+/**
+ * İzin verilen kaynak için CORS başlıkları; yabancı bir siteden gelen tarayıcı isteği için null.
+ * Origin göndermeyen tarayıcı istekleri (ör. başka sitedeki <img>/<script>) Sec-Fetch-Site ile ayırt edilir.
+ */
 function corsHeaders(request, env) {
   const origin = request.headers.get('Origin');
-  if (!origin) return {};
+  const site = request.headers.get('Sec-Fetch-Site');
+  if (!origin) return site === 'cross-site' || site === 'same-site' ? null : { 'Vary': 'Origin' };
   const self = new URL(request.url).origin;
   if (origin !== self && !list(env.ALLOWED_ORIGINS).includes(origin.toLowerCase())) return null;   // yabancı site
   return { 'Access-Control-Allow-Origin': origin, 'Vary': 'Origin' };
 }
 
-export async function relay(request, env, upstreamFetch = fetch) {
+// ---------------------------------------------------------------- /r : arama sayfaları ve API'ler
+
+export async function relay(request, env, upstreamFetch = fetch, limits = LIMITS) {
   const url = new URL(request.url);
   const cors = corsHeaders(request, env);
-  if (cors === null) return json({ error: 'Bu adresten kullanılamaz.' }, 403);
+  if (cors === null) return json({ error: 'Bu adresten kullanılamaz.' }, 403, { 'Vary': 'Origin' });
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: { ...cors, 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' } });
   }
   if (url.searchParams.has('ping')) return json({ vitrin: 'relay' }, 200, cors);
-  if (request.method !== 'GET' && request.method !== 'POST') return json({ error: 'Yalnızca GET/POST.' }, 405, cors);
+  if (request.method !== 'GET' && request.method !== 'POST') return json({ error: 'Yalnızca GET/POST.' }, 405, { ...cors, 'Allow': 'GET, POST, OPTIONS' });
 
-  let target;
-  try { target = new URL(url.searchParams.get('u') || ''); } catch { return json({ error: 'Geçersiz adres.' }, 400, cors); }
   const allowed = BUILT_IN_HOSTS.concat(list(env.EXTRA_HOSTS));
-  if (!/^https?:$/.test(target.protocol) || !allowed.includes(target.hostname.toLowerCase())) {
-    return json({ error: `Aracı bu alan adına izin vermiyor: ${target.hostname}` }, 403, cors);
-  }
+  const extra = list(env.EXTRA_HOSTS);
+  const policy = {
+    allows: (host) => allowed.includes(host),
+    // Kullanıcının eklediği siteler http olabilir; bu onun sorumluluğundadır.
+    httpOK: (host) => hostIn(host, HTTP_ONLY_SUFFIXES) || extra.includes(host),
+  };
+  try {
+    const target = parseTarget(url.searchParams.get('u'));
+    const problem = checkTarget(target, policy);
+    if (problem) throw new RelayError(403, `Aracı: ${problem}`);
 
-  const headers = { 'User-Agent': UA, 'Accept': '*/*', 'Accept-Language': 'en-US,en;q=0.9,tr;q=0.8' };
-  const ref = url.searchParams.get('ref');
-  if (ref) headers['Referer'] = ref;
-  const init = { method: request.method, headers, redirect: 'follow' };
-  if (request.method === 'POST') {
-    headers['Content-Type'] = request.headers.get('Content-Type') || 'application/x-www-form-urlencoded';
-    headers['X-Requested-With'] = 'XMLHttpRequest';
-    init.body = await request.arrayBuffer();
-  }
+    const headers = { 'User-Agent': UA, 'Accept': '*/*', 'Accept-Language': 'en-US,en;q=0.9,tr;q=0.8' };
+    const ref = validReferer(url.searchParams.get('ref'));
+    if (ref) headers['Referer'] = ref;
+    const init = { method: request.method, headers };
+    if (request.method === 'POST') {
+      headers['Content-Type'] = request.headers.get('Content-Type') || 'application/x-www-form-urlencoded';
+      headers['X-Requested-With'] = 'XMLHttpRequest';
+      init.body = await readLimited(request, limits.maxPostBytes);
+    }
 
-  let upstream;
-  try { upstream = await upstreamFetch(target.href, init); }
-  catch { return json({ error: `${target.hostname} adresine ulaşılamadı.` }, 502, cors); }
-
-  const type = upstream.headers.get('Content-Type') || 'application/octet-stream';
-  if (/^(video|audio)\//i.test(type) || /mpegurl/i.test(type)) {
-    return json({ error: 'Videolar aracıdan geçmez.' }, 415, cors);
+    const { res, done } = await guardedFetch(target, init, { policy, upstreamFetch, timeoutMs: limits.timeoutMs, maxRedirects: limits.maxRedirects });
+    const type = res.headers.get('Content-Type') || 'application/octet-stream';
+    if (/^(video|audio)\//i.test(type) || /mpegurl/i.test(type)) {
+      res.body?.cancel().catch(() => {});
+      done();
+      throw new RelayError(415, 'Videolar aracıdan geçmez.');
+    }
+    const nullBody = [204, 205, 304].includes(res.status);
+    if (nullBody) { res.body?.cancel().catch(() => {}); done(); }
+    return new Response(nullBody ? null : limitedBody(res, limits.maxRelayBytes, done), {
+      status: res.status,
+      headers: { 'Content-Type': type, 'Cache-Control': 'private, max-age=60', 'Cross-Origin-Resource-Policy': 'same-origin', ...PROXIED, ...cors },
+    });
+  } catch (e) {
+    if (e instanceof RelayError) return json({ error: e.message }, e.status, cors);
+    return json({ error: 'Aracı isteği işleyemedi.' }, 500, cors);
   }
-  return new Response(upstream.body, {
-    status: upstream.status,
-    headers: { 'Content-Type': type, 'Cache-Control': 'private, max-age=60', ...SECURITY, ...cors },
-  });
 }
 
-// Küçük resimler (video kapakları) için görsel aracısı. Görsel sunucuları bazı ülkelerde/ağlarda
-// erişime kapalı olduğundan, telefon görseli doğrudan alamazsa uygulama onu buradan ister.
-// Yalnızca aşağıdaki alan adlarından (ve alt alan adlarından) yalnızca resim dosyaları geçer;
-// Cloudflare'de bir gün önbellekte tutulur.
+// ---------------------------------------------------------------- /img : video kapakları
+
+// Görsel sunucuları bazı ülkelerde/ağlarda erişime kapalı olduğundan, telefon görseli doğrudan
+// alamazsa uygulama onu buradan ister. Yalnızca aşağıdaki alan adlarından (ve alt alan adlarından)
+// yalnızca raster resimler geçer; Cloudflare'de bir gün önbellekte tutulur.
 const IMAGE_HOST_SUFFIXES = [
   'phncdn.com', 'rdtcdn.com', 'xvideos-cdn.com', 'xnxx-cdn.com', 'eporner.com',
   'doeda.com', 'doeda.one', 'customcdn.org',
 ];
 const IMAGE_REFERERS = { 'phncdn.com': 'https://www.pornhub.com/', 'rdtcdn.com': 'https://www.redtube.com/',
   'xvideos-cdn.com': 'https://www.xvideos.com/', 'xnxx-cdn.com': 'https://www.xnxx.com/', 'eporner.com': 'https://www.eporner.com/' };
+const RASTER = /^image\/(jpeg|jpg|pjpeg|png|webp|avif|gif)\b/i;   // SVG betik taşıyabilir: geçmez
 
-export async function imageProxy(request, env, upstreamFetch = fetch) {
-  if (request.method !== 'GET') return json({ error: 'Yalnızca GET.' }, 405);
-  let target;
-  try { target = new URL(new URL(request.url).searchParams.get('u') || ''); } catch { return json({ error: 'Geçersiz adres.' }, 400); }
-  const host = target.hostname.toLowerCase();
+// Görseller ve videolar yalnızca bu sitenin sayfalarına gömülebilsin (başka siteler aracıyı kullanamasın).
+const embedPolicy = (env) => (list(env.ALLOWED_ORIGINS).length ? 'cross-origin' : 'same-origin');
+
+export async function imageProxy(request, env, upstreamFetch = fetch, limits = LIMITS) {
+  if (request.method !== 'GET') return json({ error: 'Yalnızca GET.' }, 405, { 'Allow': 'GET' });
   const suffixes = IMAGE_HOST_SUFFIXES.concat(list(env.EXTRA_HOSTS));
-  const match = suffixes.find((s) => host === s || host.endsWith('.' + s));
-  if (!/^https?:$/.test(target.protocol) || !match) return json({ error: `Görsel aracısı bu alan adına izin vermiyor: ${host}` }, 403);
+  const extra = list(env.EXTRA_HOSTS);
+  const policy = {
+    allows: (host) => hostIn(host, suffixes),
+    httpOK: (host) => hostIn(host, HTTP_ONLY_SUFFIXES) || hostIn(host, extra),
+  };
+  try {
+    const target = parseTarget(new URL(request.url).searchParams.get('u'));
+    const problem = checkTarget(target, policy);
+    if (problem) throw new RelayError(403, `Görsel aracısı: ${problem}`);
+    const match = suffixes.find((s) => hostIn(target.hostname.toLowerCase(), [s]));
+    const headers = { 'User-Agent': UA, 'Accept': 'image/avif,image/webp,image/*;q=0.8' };
+    if (IMAGE_REFERERS[match]) headers['Referer'] = IMAGE_REFERERS[match];
 
-  const headers = { 'User-Agent': UA, 'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8' };
-  if (IMAGE_REFERERS[match]) headers['Referer'] = IMAGE_REFERERS[match];
-  let upstream;
-  try { upstream = await upstreamFetch(target.href, { headers, redirect: 'follow', cf: { cacheTtl: 86400, cacheEverything: true } }); }
-  catch { return json({ error: `${host} adresine ulaşılamadı.` }, 502); }
-  const type = upstream.headers.get('Content-Type') || '';
-  if (!upstream.ok) return new Response(null, { status: upstream.status, headers: SECURITY });
-  if (!/^image\//i.test(type)) return json({ error: 'Yalnızca görseller geçer.' }, 415);
-  return new Response(upstream.body, { status: 200, headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400', ...SECURITY } });
+    const { res, done } = await guardedFetch(target, { headers, cf: { cacheTtl: 86400, cacheEverything: true } },
+      { policy, upstreamFetch, timeoutMs: limits.timeoutMs, maxRedirects: limits.maxRedirects });
+    if (!res.ok) {
+      res.body?.cancel().catch(() => {});
+      done();
+      return new Response(null, { status: res.status >= 400 ? res.status : 502, headers: SECURITY });
+    }
+    const type = res.headers.get('Content-Type') || '';
+    if (!RASTER.test(type)) {
+      res.body?.cancel().catch(() => {});
+      done();
+      throw new RelayError(415, 'Yalnızca görseller geçer.');
+    }
+    return new Response(limitedBody(res, limits.maxImageBytes, done), { status: 200, headers: {
+      'Content-Type': type, 'Cache-Control': 'public, max-age=86400', 'Cross-Origin-Resource-Policy': embedPolicy(env), ...PROXIED } });
+  } catch (e) {
+    if (e instanceof RelayError) return json({ error: e.message }, e.status);
+    return json({ error: 'Görsel aracısı isteği işleyemedi.' }, 500);
+  }
 }
+
+// ---------------------------------------------------------------- /v : Türk sitelerinin video dosyaları
 
 // Türk sitelerinin (Doeda, Doeda One) video dosyaları yalnızca oynatıcı sayfasından istenirse açılıyor
 // (Referer denetimi). Tarayıcı bu başlığı gönderemediği için bu dosyalar, yalnızca bu sitelerin video
 // sunucularıyla sınırlı bu aracıdan geçer. Başka hiçbir sitenin videosu geçmez; hiçbir şey saklanmaz.
 const VIDEO_HOST_SUFFIXES = ['videooplayer.xyz', 'jetplayer.net'];
 const VIDEO_REFERER_SUFFIXES = ['canlitvnews3.xyz', 'jetplayer.net'];
-const hostIn = (host, suffixes) => suffixes.some((s) => host === s || host.endsWith('.' + s));
+const VIDEO_TYPE = /^video\/|octet-stream/i;
 
-export async function videoProxy(request, env, upstreamFetch = fetch) {
-  if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Yalnızca GET.' }, 405);
+export async function videoProxy(request, env, upstreamFetch = fetch, limits = LIMITS) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Yalnızca GET.' }, 405, { 'Allow': 'GET, HEAD' });
   const params = new URL(request.url).searchParams;
-  let target, referer;
-  try { target = new URL(params.get('u') || ''); referer = new URL(params.get('ref') || ''); }
-  catch { return json({ error: 'Geçersiz adres.' }, 400); }
-  if (target.protocol !== 'https:' || !hostIn(target.hostname.toLowerCase(), VIDEO_HOST_SUFFIXES)
-      || !hostIn(referer.hostname.toLowerCase(), VIDEO_REFERER_SUFFIXES)) {
-    return json({ error: 'Video aracısı yalnızca Türk sitelerinin video sunucuları içindir.' }, 403);
+  const policy = { allows: (host) => hostIn(host, VIDEO_HOST_SUFFIXES), httpOK: () => false };
+  try {
+    const target = parseTarget(params.get('u'));
+    let referer;
+    try { referer = new URL(params.get('ref') || ''); } catch { throw new RelayError(400, 'Geçersiz adres.'); }
+    if (checkTarget(target, policy) || referer.protocol !== 'https:' || !hostIn(referer.hostname.toLowerCase(), VIDEO_REFERER_SUFFIXES)) {
+      throw new RelayError(403, 'Video aracısı yalnızca Türk sitelerinin video sunucuları içindir.');
+    }
+    const headers = { 'User-Agent': UA, 'Referer': referer.href, 'Accept': '*/*' };
+    const range = request.headers.get('Range');
+    if (range && /^bytes=\d*-\d*(,\s*\d*-\d*)*$/.test(range)) headers['Range'] = range;
+
+    const { res, done } = await guardedFetch(target, { method: request.method, headers },
+      { policy, upstreamFetch, timeoutMs: limits.videoTimeoutMs, maxRedirects: limits.maxRedirects });
+    done();   // başlıklar geldi: akış (dakikalarca sürebilir) zaman aşımına uğramaz
+    const type = res.headers.get('Content-Type') || '';
+    if (!res.ok || !VIDEO_TYPE.test(type)) {
+      res.body?.cancel().catch(() => {});
+      if (!res.ok) return new Response(null, { status: res.status >= 400 ? res.status : 502, headers: SECURITY });
+      throw new RelayError(415, 'Yalnızca video dosyaları geçer.');
+    }
+    const out = new Headers({ ...PROXIED, 'Cache-Control': 'private, no-store', 'Cross-Origin-Resource-Policy': embedPolicy(env) });
+    for (const h of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Last-Modified', 'ETag']) {
+      const v = res.headers.get(h);
+      if (v) out.set(h, v);
+    }
+    return new Response(request.method === 'HEAD' ? null : res.body, { status: res.status, headers: out });
+  } catch (e) {
+    if (e instanceof RelayError) return json({ error: e.message }, e.status);
+    return json({ error: 'Video aracısı isteği işleyemedi.' }, 500);
   }
-  const headers = { 'User-Agent': UA, 'Referer': referer.href, 'Accept': '*/*' };
-  const range = request.headers.get('Range');
-  if (range) headers['Range'] = range;
-  let upstream;
-  try { upstream = await upstreamFetch(target.href, { method: request.method, headers, redirect: 'follow' }); }
-  catch { return json({ error: `${target.hostname} adresine ulaşılamadı.` }, 502); }
-  const type = upstream.headers.get('Content-Type') || '';
-  if (upstream.ok && !/^video\//i.test(type) && !/octet-stream/i.test(type)) return json({ error: 'Yalnızca video dosyaları geçer.' }, 415);
-  const out = new Headers({ ...SECURITY, 'Cache-Control': 'private, no-store' });
-  for (const h of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'Last-Modified', 'ETag']) {
-    const v = upstream.headers.get(h);
-    if (v) out.set(h, v);
-  }
-  return new Response(upstream.body, { status: upstream.status, headers: out });
 }
+
+// ---------------------------------------------------------------- dosyalar ve profiller
 
 function toBase64(buffer) {
   const bytes = new Uint8Array(buffer);

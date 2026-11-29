@@ -49,6 +49,21 @@ for (const [tr, en] of PAIRS) {
   maxWords = Math.max(maxWords, wordTokens(ft).length, wordTokens(fe).length);
 }
 
+// Sözlükte bulunmayan tek kelimeler için ek temizleme: "sarışınlar" -> "sarışın", "masajda" -> "masaj",
+// "blondes" -> "blonde". Kök en az 3 harf olmalı ve sözlükte bulunmalı (yanlış eşleşmeyi önler).
+const TR_SUFFIXES = ['lerin', 'larin', 'leri', 'lari', 'deki', 'daki', 'ler', 'lar', 'den', 'dan', 'ten', 'tan',
+  'de', 'da', 'te', 'ta', 'li', 'lu', 'in', 'un', 'i', 'u', 'e', 'a'];
+const EN_SUFFIXES = ['s', 'es'];
+
+/** Katlanmış kelimenin sözlükteki kökü (kendisi de olabilir) ya da null. */
+export function stemIn(word, table, suffixes) {
+  if (table.has(word)) return word;
+  for (const sfx of suffixes) {
+    if (word.length - sfx.length >= 3 && word.endsWith(sfx) && table.has(word.slice(0, -sfx.length))) return word.slice(0, -sfx.length);
+  }
+  return null;
+}
+
 /** Serbest metni iki dile çevirir; sözlükte olmayan kelimeler iki listeye de olduğu gibi girer. */
 export function bilingual(text) {
   const original = wordTokens(String(text).toLowerCase());
@@ -61,7 +76,14 @@ export function bilingual(text) {
       const typed = original.slice(i, i + n).join(' ');
       if (trToEn.has(phrase)) { en.push(trToEn.get(phrase)); tr.push(typed); }
       else if (enToTr.has(phrase)) { en.push(typed); tr.push(enToTr.get(phrase)); }
-      else continue;
+      else if (n === 1 && stemIn(phrase, trToEn, TR_SUFFIXES)) {
+        // Türkçe çekimli kelime: yabancı sitelere karşılığı, Türk sitelerine kökü gider.
+        const stem = stemIn(phrase, trToEn, TR_SUFFIXES);
+        en.push(trToEn.get(stem));
+        tr.push(typed.length === phrase.length ? typed.slice(0, stem.length) : stem);
+      } else if (n === 1 && stemIn(phrase, enToTr, EN_SUFFIXES)) {
+        en.push(typed); tr.push(enToTr.get(stemIn(phrase, enToTr, EN_SUFFIXES)));
+      } else continue;
       i += n; matched = true; break;
     }
     if (!matched) { en.push(original[i]); tr.push(original[i]); i++; }

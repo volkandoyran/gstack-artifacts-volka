@@ -32,6 +32,8 @@ struct WordPressSite: Codable, Identifiable, Hashable, Sendable {
 struct WordPressProvider: ContentProvider {
     let site: WordPressSite
     var id: String { site.id }
+    /// Jet Player / doğrudan dosya bulunduğunda uygulama içi oynatıcıda açılır (web ile aynı).
+    var nativeQuality: Bool { true }
     var displayName: String { site.name }
     var language: Lang { site.language }
 
@@ -148,14 +150,15 @@ struct WordPressProvider: ContentProvider {
         let direct = Rx.first(#"<(?:video|source)[^>]*\bsrc="(https?:[^"]+\.(?:m3u8|mp4)[^"]*)""#, in: html)?[1]
             ?? Rx.first(#""contentUrl"\s*:\s*"(https?:[^"]+\.(?:m3u8|mp4)[^"]*)""#, in: html)?[1]
         if let direct, let u = URL(string: direct.htmlDecoded.replacingOccurrences(of: "\\/", with: "/")) {
-            return .direct(u)
+            return .direct(HTTP.secure(u))
         }
         // 2) Oynatıcı çerçeveleri
         for m in Rx.all(#"<iframe[^>]*\b(?:data-lazy-src|data-src|src)="([^"]+)""#, in: html) {
             var raw = m[1].htmlDecoded
             if raw.hasPrefix("//") { raw = "https:" + raw }
             guard raw.lowercased().hasPrefix("http") || raw.hasPrefix("/"),
-                  let u = URL(string: raw, relativeTo: pageURL)?.absoluteURL, let host = u.host?.lowercased(),
+                  let found = URL(string: raw, relativeTo: pageURL)?.absoluteURL, case let u = HTTP.secure(found),
+                  let host = u.host?.lowercased(),
                   !ignoredFrameHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) else { continue }
             if let vid = Rx.first(#"/play\.php\?(?:.*&)?vid=([0-9a-z]+)"#, in: u.absoluteString)?[1] {
                 return .jetPlayer(base: directory(of: u), vid: vid, frame: u)

@@ -1,7 +1,8 @@
 // Ağ katmanı. Web sürümü tarayıcıda çalıştığı için bir siteden veri okuyabilmesi o sitenin
 // CORS izni vermesine bağlıdır. İzin vermeyen siteler için istekler "aracı"dan (relay) geçer:
 // aracı, uygulamayla aynı adreste çalışan küçük bir Cloudflare Worker'dır (relay/worker.js).
-// Videolar ve oynatıcılar hiçbir zaman aracıdan geçmez; doğrudan telefondan yüklenir.
+// Videolar ve oynatıcılar aracıdan geçmez; doğrudan telefondan yüklenir. Tek istisna, dosyalarını
+// yalnızca kendi oynatıcılarına veren Türk siteleridir (videoProxyURL).
 
 export class RelayNeededError extends Error {
   constructor() { super('Bu kaynak için aracı gerekli'); this.name = 'RelayNeededError'; }
@@ -21,8 +22,9 @@ export function createNet({ relayBase = null, fetchImpl = (...a) => fetch(...a) 
     },
 
     /** @returns {Promise<string>} yanıt gövdesi */
-    async text(url, { relay = false, method = 'GET', form = null, json = null, referer = null } = {}) {
+    async text(url, { relay = false, method = 'GET', form = null, json = null, referer = null, signal = null } = {}) {
       const init = { method, credentials: 'omit', referrerPolicy: 'no-referrer', headers: {} };
+      if (signal) init.signal = signal;   // yeni arama başlayınca eski istekler iptal edilir
       if (form) {
         init.body = new URLSearchParams(form).toString();
         init.headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
@@ -71,6 +73,7 @@ export function describeError(e) {
   if (e instanceof HttpError) {
     return e.status === 403 || e.status === 451 ? `${e.message}. VPN/DNS açık mı?` : e.message;
   }
+  if (e?.name === 'AbortError') return 'İptal edildi.';
   if (e instanceof SyntaxError) return 'Site yanıt biçimini değiştirmiş; kaynak güncellenmeli.';
   if (e instanceof TypeError) return 'Bağlantı kurulamadı — site engelli olabilir. VPN/DNS açıkken tekrar dene.';
   return e?.message || String(e);

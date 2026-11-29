@@ -1,25 +1,45 @@
-// Arama denetleyicisi: tüm kaynaklarda paralel arar; sonuçları birleştirir, süzer, sıralar.
+// Arama denetleyicisi: tüm kaynaklarda arar; sonuçları birleştirir, süzer, sıralar.
 // Arayüzden bağımsızdır (Node'da test edilebilir); değişiklikleri onChange ile bildirir.
+// Swift çekirdeğindeki BrowseModel ile aynı kurallar:
+// - kaynak başına en fazla 2 eşzamanlı istek, kısa süreli önbellek (scheduler.js)
+// - yeni arama başlayınca eski aramanın istekleri iptal edilir
+// - sonuç vermeyen ya da hata veren kaynak-sorgu çifti sonraki sayfalarda tekrar sorulmaz
+// - kaynak başına süre / sonuç / hata ölçülür (Ayarlar > Kaynak durumu)
 import { CATEGORIES, bilingual } from './catalog.js';
 import { DuplicateFilter } from './dedupe.js';
 import { isAllowed, isAnimated, sanitize } from './safety.js';
-import { planJobs, interleave, sortVideos, prefer } from './planner.js';
+import { planJobs, interleave, sortVideos, preferWith } from './planner.js';
 import { describeError, RelayNeededError } from './net.js';
+import { runJobs, jobKey, SearchCache } from './scheduler.js';
 
-export function createBrowser({ net, store, getProviders, onChange = () => {} }) {
+const MAX_EMPTY_PAGES = 3;
+
+export function createBrowser({ net, store, getProviders, onChange = () => {}, cache = new SearchCache() }) {
   const state = {
     selected: new Set(), freeText: '', combine: 'all', sort: 'relevance',
     videos: [], failures: {}, loading: false, hiddenDuplicates: 0, hiddenWatched: 0,
     alternates: new Map(), skippedForRelay: [],
+    /** kaynak adı -> { ms, count, error, cached, at } (son yükleme) */
+    sources: {},
   };
   let page = 1, canLoadMore = true, seen = new Set(), generation = 0, emptyStreak = 0;
+  let exhausted = new Set();          // jobKey -> artık sorulmayacak
   let dedupe = new DuplicateFilter(1);
+  let controller = null;
 
   function freeTerms() {
     const text = state.freeText.trim();
     if (!text) return { en: [], tr: [] };
     const t = bilingual(text);
     return { en: sanitize(t.en), tr: sanitize(t.tr) };
+  }
+
+  /** Sağlayıcıya, iptal sinyalini kendiliğinden ileten bir ağ nesnesi verilir. */
+  function scopedNet(signal) {
+    const scoped = Object.create(net);
+    scoped.text = (url, options = {}) => net.text(url, { ...options, signal });
+    scoped.json = async (url, options) => JSON.parse(await scoped.text(url, options));
+    return scoped;
   }
 
   async function load(gen) {
@@ -34,19 +54,28 @@ export function createBrowser({ net, store, getProviders, onChange = () => {} })
       providers: usable,
       selected: CATEGORIES.filter((c) => state.selected.has(c.id)),
       free: freeTerms(), combine: state.combine, sort: state.sort, page,
-    });
-    const errors = {};
-    const buckets = await Promise.all(jobs.map(async (job) => {
-      try { return await job.provider.search(job.query, net); }
-      catch (e) {
-        if (!(e instanceof RelayNeededError)) errors[job.provider.name] = describeError(e);
-        return [];
-      }
-    }));
-    if (gen !== generation) return;   // bu arada yeni arama başlamış
+    }).filter((job) => !exhausted.has(jobKey(job)));
 
-    // 1) güvenlik  2) aynı kimlik  3) izlenenler  4) yinelenenler  5) sıralama
-    // Daha önce görülmemiş kimlikler. Hiç yenisi yoksa (site aynı sayfayı tekrar veriyorsa) liste bitmiştir.
+    const signal = controller.signal;
+    const results = await runJobs(jobs, { run: (job) => job.provider.search(job.query, scopedNet(signal)), cache, signal });
+    if (gen !== generation) return;   // bu arada yeni arama başlamış (istekleri iptal edildi)
+
+    const errors = {}, sources = {};
+    const buckets = results.map((r, i) => {
+      const job = jobs[i];
+      const name = job.provider.name;
+      const s = sources[name] || (sources[name] = { ms: 0, count: 0, error: null, cached: true, at: Date.now() });
+      s.ms = Math.max(s.ms, r.ms); s.count += r.videos.length; s.cached = s.cached && !!r.cached;
+      if (r.error && !(r.error instanceof RelayNeededError)) {
+        s.error = errors[name] = describeError(r.error);
+      }
+      // Yeni hiçbir video getirmeyen (ya da hata veren) iş tükenmiş sayılır; yenilemede tekrar denenir.
+      if (r.error || !r.videos.some((v) => !seen.has(v.id))) exhausted.add(jobKey(job));
+      return r.videos;
+    });
+    if (jobs.length) state.sources = { ...state.sources, ...sources };
+
+    // 1) aynı kimlik  2) güvenlik  3) izlenenler  4) yinelenenler  5) sıralama
     const fresh = interleave(buckets).filter((v) => !seen.has(v.id) && seen.add(v.id));
     let batch = fresh.filter((v) => isAllowed(v) && !isAnimated(v));
     if (settings.hideWatched) {
@@ -54,16 +83,16 @@ export function createBrowser({ net, store, getProviders, onChange = () => {} })
       batch = batch.filter((v) => !store.isWatched(v));
       state.hiddenWatched += before - batch.length;
     }
-    batch = sortVideos(dedupe.admit(batch, prefer), state.sort);
+    batch = sortVideos(dedupe.admit(batch, preferWith(getProviders())), state.sort);
 
     state.videos = state.videos.concat(batch);
     state.alternates = dedupe.alternates;
     state.hiddenDuplicates = dedupe.hiddenCount;
     Object.assign(state.failures, errors);
-    canLoadMore = fresh.length > 0;
+    canLoadMore = fresh.length > 0 && jobs.some((job) => !exhausted.has(jobKey(job)));
 
     // Sayfanın tamamı süzüldüyse kullanıcı kaydırmadan sonrakini getir.
-    if (!batch.length && canLoadMore && emptyStreak < 3) {
+    if (!batch.length && canLoadMore && emptyStreak < MAX_EMPTY_PAGES) {
       emptyStreak++; page++;
       return load(gen);
     }
@@ -75,7 +104,9 @@ export function createBrowser({ net, store, getProviders, onChange = () => {} })
     state,
     get canLoadMore() { return canLoadMore; },
     refresh() {
-      generation++; page = 1; seen = new Set(); canLoadMore = true; emptyStreak = 0;
+      controller?.abort();
+      controller = new AbortController();
+      generation++; page = 1; seen = new Set(); canLoadMore = true; emptyStreak = 0; exhausted = new Set();
       Object.assign(state, { videos: [], failures: {}, alternates: new Map(), hiddenDuplicates: 0, hiddenWatched: 0 });
       dedupe = new DuplicateFilter(store.settings.dedupeLevel);
       return load(generation);
@@ -85,5 +116,7 @@ export function createBrowser({ net, store, getProviders, onChange = () => {} })
       page++;
       return load(generation);
     },
+    /** Önbelleği boşaltıp baştan arar (kaynak durumu > yeniden dene). */
+    reload() { cache.clear(); return this.refresh(); },
   };
 }

@@ -328,3 +328,123 @@ test('Türk siteleri (Jet Player): ilk kaynak oynatıcı sayfasından okunur, vi
   assert.ok(ajax[0].includes('u=https://jetplayer.net/jet/ajax_sources.php'), ajax[0]);
   assert.match(String(ajax[2]), /alternative=mp4/);
 });
+
+// ---------------------------------------------------------------- arama motoru: kuyruk, iptal, ölçüm, önbellek
+
+import { runJobs, SearchCache, cacheKey } from '../site/core/scheduler.js';
+import { preferWith } from '../site/core/planner.js';
+import { stemIn } from '../site/core/catalog.js';
+import { secureURL } from '../site/core/providers.js';
+
+test('kuyruk: kaynak başına en fazla 2 eşzamanlı istek; bir kaynağın hatası diğerlerini durdurmaz', async () => {
+  const running = {}, peak = {};
+  const provider = (id) => ({ id, name: id });
+  const jobs = [];
+  for (const id of ['a', 'b']) for (let i = 0; i < 5; i++) jobs.push({ provider: provider(id), query: { terms: [`t${i}`], sort: 'relevance', page: 1 } });
+  jobs.push({ provider: provider('bozuk'), query: { terms: ['x'], sort: 'relevance', page: 1 } });
+  const run = async (job) => {
+    const id = job.provider.id;
+    if (id === 'bozuk') throw new Error('çöktü');
+    running[id] = (running[id] || 0) + 1;
+    peak[id] = Math.max(peak[id] || 0, running[id]);
+    await new Promise((ok) => setTimeout(ok, 5));
+    running[id]--;
+    return [v(id, job.query.terms[0], 'x')];
+  };
+  const results = await runJobs(jobs, { run });
+  assert.deepEqual(peak, { a: 2, b: 2 });
+  assert.equal(results.filter((r) => r.videos.length === 1).length, 10);
+  assert.equal(results[10].error.message, 'çöktü');
+  assert.ok(results.every((r) => typeof r.ms === 'number'));
+});
+
+test('önbellek: aynı sorgu süre dolana kadar tekrar sorulmaz; hatalar önbelleğe girmez', async () => {
+  let t = 0;
+  const cache = new SearchCache({ ttl: 1000, max: 2, now: () => t });
+  const job = { provider: { id: 'a' }, query: { terms: ['x'], sort: 'newest', page: 1 } };
+  let calls = 0;
+  const run = async () => { calls++; return [v('a', '1', 'x')]; };
+  await runJobs([job], { run, cache });
+  const again = await runJobs([job], { run, cache });
+  assert.equal(calls, 1);
+  assert.equal(again[0].cached, true);
+  t = 1001;
+  await runJobs([job], { run, cache });
+  assert.equal(calls, 2, 'süre dolunca yeniden sorulur');
+  assert.notEqual(cacheKey(job), cacheKey({ ...job, query: { ...job.query, page: 2 } }), 'sayfa anahtarın parçası');
+  await runJobs([{ ...job, provider: { id: 'b' } }], { run: async () => { throw new Error('x'); }, cache });
+  assert.equal(cache.get(cacheKey({ ...job, provider: { id: 'b' } })), undefined);
+  cache.set('1', []); cache.set('2', []); cache.set('3', []);
+  assert.equal(cache.map.size, 2, 'boyut sınırı');
+});
+
+test('arama denetleyicisi: yeni arama eskisini iptal eder; tükenen kaynak tekrar sorulmaz; kaynak ölçümü', async () => {
+  const store = createStore(memoryStorage());
+  const signals = [];
+  const calls = { slow: 0, short: 0, long: 0 };
+  const slow = { id: 'slow', name: 'Slow', lang: 'en', search: (q, net) => new Promise((ok, fail) => {
+    calls.slow++;
+    // sağlayıcının ağ isteği iptal sinyalini alır
+    net.text('https://slow.example/', {}).catch(fail);
+    setTimeout(() => ok([v('slow', String(q.page), 'Slow result ' + q.page)]), 30);
+  }) };
+  const short = { id: 'short', name: 'Short', lang: 'en', search: async (q) => { calls.short++; return q.page === 1 ? [v('short', '1', 'Only one page here')] : []; } };
+  const long = { id: 'long', name: 'Long', lang: 'en', search: async (q) => { calls.long++; return [v('long', String(q.page), `Long page number ${q.page} result`)]; } };
+  const net = createNet({ fetchImpl: (url, init) => { signals.push(init.signal); return new Promise((_, fail) => init.signal?.addEventListener('abort', () => fail(new DOMException('iptal', 'AbortError')))); } });
+
+  const browser = createBrowser({ net, store, getProviders: () => [slow] });
+  const first = browser.refresh();
+  browser.state.freeText = 'yeni';
+  const second = browser.refresh();
+  await Promise.all([first, second]);
+  assert.equal(signals[0].aborted, true, 'eski aramanın isteği iptal edilmeli');
+  assert.deepEqual(browser.state.videos.map((x) => x.id), ['slow:1'], 'eski aramanın sonucu listeye girmemeli');
+
+  const b2 = createBrowser({ net, store, getProviders: () => [short, long] });
+  await b2.refresh();
+  await b2.loadMore();
+  await b2.loadMore();
+  assert.equal(calls.short, 2, 'yeni sonuç vermeyen kaynak (sayfa 2 boş) sayfa 3\'te sorulmaz');
+  assert.equal(calls.long, 3);
+  assert.deepEqual(Object.keys(b2.state.sources).sort(), ['Long', 'Short']);
+  assert.equal(typeof b2.state.sources.Long.ms, 'number');
+  assert.equal(b2.state.sources.Long.count, 1);
+
+  // Yenileme tükenmiş kaynakları yeniden dener; önbellekten gelir
+  await b2.refresh();
+  assert.equal(calls.short, 2, 'aynı sorgu önbellekten');
+  assert.equal(b2.state.sources.Short.cached, true);
+  await b2.reload();
+  assert.equal(calls.short, 3, 'reload önbelleği boşaltır');
+});
+
+test('yinelenenlerde tercih: doğrudan oynatılabilen kaynak, sonra çözünürlük, sonra izlenme (Swift ile aynı)', () => {
+  const prefer = preferWith(builtInProviders());
+  const ph = v('pornhub', '1', 'x', 0, { maxHeight: 1080, views: 9 });
+  const xv = v('xvideos', '1', 'x', 0, { maxHeight: 720, views: 1 });
+  assert.equal(prefer(xv, ph), true, 'web\'de doğrudan oynatılan XVideos tercih edilir');
+  assert.equal(prefer(ph, xv), false);
+  assert.equal(prefer(v('xnxx', '1', 'x', 0, { maxHeight: 1080 }), xv), true);
+  assert.equal(prefer(v('xnxx', '1', 'x', 0, { maxHeight: 720, views: 5 }), xv), true);
+  assert.deepEqual(builtInProviders().filter((p) => p.nativeQuality).map((p) => p.id),
+    ['xvideos', 'xnxx', 'redtube', 'wp-doeda.com', 'wp-doeda.one']);
+});
+
+test('arama kalitesi: Türkçe ekler ve İngilizce çoğullar sözlükte bulunur', () => {
+  assert.deepEqual(bilingual('sarışınlar'), { en: ['blonde'], tr: ['sarışın'] });
+  assert.deepEqual(bilingual('olgun kadınlar masajda'), { en: ['milf', 'kadınlar', 'massage'], tr: ['olgun', 'kadınlar', 'masaj'] });
+  assert.deepEqual(bilingual('Türkler'), { en: ['turkish'], tr: ['türk'] });
+  assert.deepEqual(bilingual('blondes beaches'), { en: ['blondes', 'beaches'], tr: ['sarışın', 'plaj'] });
+  // Kısa kökler ve ilgisiz kelimeler dokunulmadan kalır
+  assert.deepEqual(bilingual('ana dana'), { en: ['ana', 'dana'], tr: ['ana', 'dana'] });
+  assert.equal(stemIn('rusa', new Map([['rus', 'russian']]), ['a']), 'rus');
+  assert.equal(stemIn('ra', new Map([['r', 'x']]), ['a']), null);
+});
+
+test('http oynatıcı/video adresleri https\'e yükseltilir (yalnızca http sunan Doeda hariç)', () => {
+  assert.equal(secureURL('http://player.example/embed/1'), 'https://player.example/embed/1');
+  assert.equal(secureURL('http://www.doeda.com/x'), 'http://www.doeda.com/x');
+  assert.equal(secureURL('https://a.example/'), 'https://a.example/');
+  assert.deepEqual(findPlayer('<iframe src="http://cdn.player.example/e/9"></iframe>', 'https://site.example/p'), { embed: 'https://cdn.player.example/e/9' });
+  assert.deepEqual(findPlayer('<video src="http://files.example/a.mp4"></video>', 'https://site.example/p'), { video: 'https://files.example/a.mp4' });
+});

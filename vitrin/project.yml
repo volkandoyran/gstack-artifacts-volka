@@ -22,9 +22,10 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSAppTransportSecurity:
+          # Genel http izni YOK. Tüm oynatıcılar, video dosyaları ve API'ler https (canlı tanı ile
+          # doğrulandı: vitrin-tani.yml). Gömülü oynatıcı ya da video adresi http gelirse uygulama
+          # onu https'e yükseltir (HTTP.secure). Yalnızca https sunmayan Doeda için istisna var.
           NSAllowsLocalNetworking: true            # Ollama gibi yerel yapay zekâ için
-          NSAllowsArbitraryLoadsInWebContent: true # gömülü oynatıcılar http kullanabiliyor
-          NSAllowsArbitraryLoadsForMedia: true     # bazı akışlar http üzerinden geliyor
           NSExceptionDomains:
             doeda.com:                             # site yalnızca http sunuyor (https -> http yönlendiriyor)
               NSIncludesSubdomains: true

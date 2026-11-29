@@ -38,7 +38,7 @@ struct LockedEmbedView: UIViewRepresentable {
         web.backgroundColor = .black
         web.customUserAgent = HTTP.userAgent
 
-        let src = url.absoluteString
+        let src = HTTP.secure(url).absoluteString
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "\"", with: "&quot;")
         let html = """

@@ -41,6 +41,22 @@ enum TagTranslator {
         return (a, b, longest)
     }()
 
+    // Sözlükte bulunmayan tek kelimeler için ek temizleme (web: catalog.js stemIn ile aynı):
+    // "sarışınlar" -> "sarışın", "masajda" -> "masaj", "blondes" -> "blonde".
+    static let trSuffixes = ["lerin", "larin", "leri", "lari", "deki", "daki", "ler", "lar", "den", "dan", "ten", "tan",
+                             "de", "da", "te", "ta", "li", "lu", "in", "un", "i", "u", "e", "a"]
+    static let enSuffixes = ["s", "es"]
+
+    /// Katlanmış kelimenin sözlükteki kökü (kendisi de olabilir) ya da nil. Kök en az 3 harf olmalı.
+    static func stem(_ word: String, in table: [String: String], suffixes: [String]) -> String? {
+        if table[word] != nil { return word }
+        for sfx in suffixes where word.count - sfx.count >= 3 && word.hasSuffix(sfx) {
+            let root = String(word.dropLast(sfx.count))
+            if table[root] != nil { return root }
+        }
+        return nil
+    }
+
     /// Serbest metni her iki dile çevirir. Sözlükte olmayan kelimeler iki listeye de olduğu gibi girer.
     static func bilingual(_ text: String) -> BilingualTerms {
         let original = text.lowercased().wordTokens
@@ -56,6 +72,12 @@ enum TagTranslator {
                     en.append(e); tr.append(typed)
                 } else if let t = table.enToTr[phrase] {     // İngilizce yazılmış
                     en.append(typed); tr.append(t)
+                } else if n == 1, let root = stem(phrase, in: table.trToEn, suffixes: trSuffixes) {
+                    // Türkçe çekimli kelime: yabancı sitelere karşılığı, Türk sitelerine kökü gider.
+                    en.append(table.trToEn[root]!)
+                    tr.append(typed.count == phrase.count ? String(typed.prefix(root.count)) : root)
+                } else if n == 1, let root = stem(phrase, in: table.enToTr, suffixes: enSuffixes) {
+                    en.append(typed); tr.append(table.enToTr[root]!)
                 } else { continue }
                 i += n
                 matched = true

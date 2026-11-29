@@ -32,8 +32,21 @@ export function sortVideos(list, sort) {
   return by ? list.slice().sort(by) : list;
 }
 
-/** Aynı videonun iki kopyasından hangisi gösterilsin? Daha yüksek çözünürlük, sonra daha çok izlenen. */
-export function prefer(a, b) {
-  const ha = a.maxHeight || 0, hb = b.maxHeight || 0;
-  return ha !== hb ? ha > hb : a.views > b.views;
+/**
+ * Aynı videonun iki kopyasından hangisi gösterilsin? (Swift: SearchPlanner.prefer ile aynı sıra)
+ * 1) bu cihazda reklamsız doğrudan oynatılabilen kaynak  2) daha yüksek çözünürlük  3) daha çok izlenen.
+ * "Doğrudan oynatılabilir" platforma göre değişir: Eporner/Pornhub adresleri isteyen cihaza bağlı
+ * olduğu için web sürümünde doğrudan oynatılamaz (nativeQuality=false), iOS'ta oynatılır.
+ */
+export function preferWith(providers) {
+  const native = new Set(providers.filter((p) => p.nativeQuality).map((p) => p.id));
+  return (a, b) => {
+    const na = native.has(a.providerID) ? 1 : 0, nb = native.has(b.providerID) ? 1 : 0;
+    if (na !== nb) return na > nb;
+    const ha = a.maxHeight || 0, hb = b.maxHeight || 0;
+    return ha !== hb ? ha > hb : a.views > b.views;
+  };
 }
+
+/** Sağlayıcı bilgisi olmadan: çözünürlük, sonra izlenme. */
+export const prefer = preferWith([]);

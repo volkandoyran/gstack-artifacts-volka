@@ -15,7 +15,8 @@ const first = (re, s) => { const m = re.exec(s); return m ? m[1] : null; };
 // ---------------------------------------------------------------- Eporner (resmi JSON API, CORS açık)
 
 export const eporner = {
-  id: 'eporner', name: 'Eporner', lang: 'en', relayForSearch: false,
+  // nativeQuality: web'de reklamsız doğrudan oynatma var mı (yinelenenlerde hangi kopyanın gösterileceğini belirler)
+  id: 'eporner', name: 'Eporner', lang: 'en', relayForSearch: false, nativeQuality: false,
   parse(data) {
     return (data.videos || []).map((v) => video({
       providerID: 'eporner', remoteID: String(v.id), title: v.title,
@@ -52,7 +53,7 @@ function webmasterParse(data, providerID, embedFor) {
 const wmOrder = (s) => ({ newest: 'newest', topRated: 'rating' }[s] || 'mostviewed');
 
 export const pornhub = {
-  id: 'pornhub', name: 'Pornhub', lang: 'en', relayForSearch: true,
+  id: 'pornhub', name: 'Pornhub', lang: 'en', relayForSearch: true, nativeQuality: false,
   parse: (data) => webmasterParse(data, 'pornhub', (id) => `https://www.pornhub.com/embed/${id}`),
   async search(q, net) {
     const p = new URLSearchParams({ search: q.terms.join(' '), ordering: wmOrder(q.sort), page: String(q.page), thumbsize: 'large_hd' });
@@ -62,7 +63,7 @@ export const pornhub = {
 };
 
 export const redtube = {
-  id: 'redtube', name: 'RedTube', lang: 'en', relayForSearch: true,
+  id: 'redtube', name: 'RedTube', lang: 'en', relayForSearch: true, nativeQuality: true,
   parse: (data) => webmasterParse(data, 'redtube', (id) => `https://embed.redtube.com/?id=${id}`),
   async search(q, net) {
     const p = new URLSearchParams({ data: 'redtube.Videos.searchVideos', output: 'json', search: q.terms.join(' '),
@@ -175,7 +176,7 @@ export function parseXStreams(html) {
 
 function xProvider(site) {
   return {
-    id: site.id, name: site.name, lang: 'en', relayForSearch: true,
+    id: site.id, name: site.name, lang: 'en', relayForSearch: true, nativeQuality: true,
     searchURL: site.searchURL,
     async search(q, net) {
       const url = site.searchURL(q.terms.join(' '), q.page, q.sort);
@@ -220,11 +221,23 @@ const IGNORED_FRAME_HOSTS = ['exoclick.com', 'exosrv.com', 'juicyads.com', 'traf
   'doubleclick.net', 'googlesyndication.com', 'facebook.com', 'twitter.com', 'google.com', 'googletagmanager.com',
   'youtube.com', 'histats.com', 'yandex.ru', 'adsterra.com', 'clickadu.com', 'propellerads.com', 'tsyndicate.com'];
 
+// Yalnızca http sunan siteler (iOS'taki ATS istisnalarıyla aynı). Diğer http adresleri https'e yükseltilir:
+// https sayfada http çerçeve/video "karışık içerik" olarak engellenir, iOS da genel http'ye izin vermez.
+const HTTP_ONLY = ['doeda.com', 'customcdn.org'];
+export function secureURL(raw) {
+  let u;
+  try { u = new URL(raw); } catch { return raw; }
+  const host = u.hostname.toLowerCase();
+  if (u.protocol !== 'http:' || HTTP_ONLY.some((h) => host === h || host.endsWith('.' + h))) return u.href;
+  u.protocol = 'https:';
+  return u.href;
+}
+
 /** Yazı sayfasının HTML'inden oynatıcıyı bulur: { video } (doğrudan dosya) ya da { embed } (oynatıcı çerçevesi). */
 export function findPlayer(html, pageURL) {
   const direct = first(/<(?:video|source)[^>]*\bsrc="(https?:[^"]+\.(?:m3u8|mp4)[^"]*)"/i, html)
     || first(/"contentUrl"\s*:\s*"(https?:[^"]+\.(?:m3u8|mp4)[^"]*)"/i, html);
-  if (direct) return { video: htmlDecode(direct).replaceAll('\\/', '/') };
+  if (direct) return { video: secureURL(htmlDecode(direct).replaceAll('\\/', '/')) };
   for (const m of html.matchAll(/<iframe[^>]*\b(?:data-lazy-src|data-src|src)="([^"]+)"/gi)) {
     let raw = htmlDecode(m[1]);
     if (raw.startsWith('//')) raw = 'https:' + raw;
@@ -233,7 +246,7 @@ export function findPlayer(html, pageURL) {
     try { u = new URL(raw, pageURL); } catch { continue; }
     const host = u.hostname.toLowerCase();
     if (IGNORED_FRAME_HOSTS.some((h) => host === h || host.endsWith('.' + h))) continue;
-    return { embed: u.href };
+    return { embed: secureURL(u.href) };
   }
   return null;
 }
@@ -287,7 +300,7 @@ export function wordpress(site) {
   const insecure = site.baseURL.startsWith('http://');   // https sayfadan http okunamaz -> aracı
   return {
     id: site.id, name: site.name, lang: site.lang,
-    relayForSearch: insecure, relayForPlayback: true, site,
+    relayForSearch: insecure, relayForPlayback: true, nativeQuality: true, site,
     searchURL(q) {
       const terms = q.terms.join(' ');
       const p = new URLSearchParams({ per_page: '20', page: String(q.page), _embed: 'wp:featuredmedia',

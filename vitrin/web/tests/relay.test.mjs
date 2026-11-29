@@ -1,8 +1,13 @@
 // Aracı (Cloudflare Worker) ve kurulum profili testleri.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { relay, imageProxy, videoProxy } from '../relay/worker.js';
+import worker, { relay, imageProxy, videoProxy, checkTarget, isPrivateHost, LIMITS } from '../relay/worker.js';
 import { buildProfile } from '../relay/profile.js';
+
+// Bu testler hiçbir zaman gerçek internete çıkmaz: tüm dış istekler sahte (mock) fonksiyonlarla
+// karşılanır. Yanlışlıkla gerçek fetch çağrılırsa test hemen başarısız olur.
+// (Canlı denemeler ayrı: tests/live-relay.mjs ve vitrin-tani.yml)
+globalThis.fetch = async (url) => { throw new Error(`Testte gerçek ağ isteği yapıldı: ${url}`); };
 
 const APP = 'https://vitrin.example.workers.dev';
 const req = (path, init = {}) => new Request(APP + path, init);
@@ -119,9 +124,7 @@ test('IPA dağıtımı: SideStore/AltStore kaynağı ve indirme başlıkları', 
 });
 
 test('görsel aracısı: yalnızca izinli görsel sunucuları ve yalnızca resim', async () => {
-  const up = upstream('<svg/>', 'image/jpeg');
-  const res = await worker.fetch(req('/img?u=' + encodeURIComponent('https://pix-fl.phncdn.com/a/b.jpg?x=1')), {});
-  assert.ok([200, 502].includes(res.status), 'gerçek ağ olmadan 502 de olabilir');
+  const up = upstream('JPEG', 'image/jpeg');
 
   const ok = await imageProxy(req('/img?u=' + encodeURIComponent('https://pix-fl.phncdn.com/a/b.jpg?x=1')), {}, up);
   assert.equal(ok.status, 200);
@@ -137,7 +140,7 @@ test('görsel aracısı: yalnızca izinli görsel sunucuları ve yalnızca resim
 
   assert.equal((await imageProxy(req('/img?u=' + encodeURIComponent('https://x.xvideos-cdn.com/v.mp4')), {}, upstream('x', 'video/mp4'))).status, 415, 'video geçmemeli');
   assert.equal((await imageProxy(req('/img?u=' + encodeURIComponent('https://x.xvideos-cdn.com/a.jpg'), { method: 'POST', body: 'x' }), {}, up)).status, 405);
-  assert.equal((await imageProxy(req('/img?u=' + encodeURIComponent('https://ornek.com/a.jpg')), { EXTRA_HOSTS: 'ornek.com' }, upstream('<svg/>', 'image/png'))).status, 200);
+  assert.equal((await imageProxy(req('/img?u=' + encodeURIComponent('https://ornek.com/a.jpg')), { EXTRA_HOSTS: 'ornek.com' }, upstream('PNG', 'image/png'))).status, 200);
 });
 
 test('reklam engelleyici DNS profili: AdGuard DNS (Default, şifreli)', async () => {
@@ -171,4 +174,247 @@ test('video aracısı: yalnızca Türk sitelerinin video sunucuları, Referer ve
   assert.equal((await videoProxy(req(q('https://cdn2.videooplayer.xyz/a.mp4', 'https://jetplayer.net/'), { method: 'POST', body: 'x' }), {}, up)).status, 405);
   const html = async () => new Response('<html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
   assert.equal((await videoProxy(req(q('https://cdn2.videooplayer.xyz/a.mp4', 'https://jetplayer.net/')), {}, html)).status, 415);
+});
+
+// ---------------------------------------------------------------- yönlendirme ve SSRF güvenliği
+
+/** Sırayla verilen yanıtları döndüren sahte sunucu; her çağrıyı kaydeder. */
+const script = (...responses) => {
+  const calls = [];
+  const fn = async (url, init) => {
+    calls.push({ url, init });
+    const r = responses[Math.min(calls.length - 1, responses.length - 1)];
+    return typeof r === 'function' ? r(url, init) : r.clone();
+  };
+  fn.calls = calls;
+  return fn;
+};
+const redirect = (status, location) => new Response(null, { status, headers: { Location: location } });
+const ok = (body = '{"ok":1}', type = 'application/json', extra = {}) => new Response(body, { status: 200, headers: { 'Content-Type': type, ...extra } });
+const r = (u, init) => req('/r?u=' + encodeURIComponent(u), init);
+
+test('yönlendirme: her adımda izin listesi yeniden denetlenir', async () => {
+  const up = script(redirect(302, 'https://evil.example/steal'), ok());
+  const res = await relay(r('https://www.xvideos.com/a'), {}, up);
+  assert.equal(res.status, 403);
+  assert.match((await res.json()).error, /evil\.example/);
+  assert.equal(up.calls.length, 1, 'izinsiz yönlendirme hedefine istek gitmemeli');
+  assert.equal(up.calls[0].init.redirect, 'manual', 'yönlendirmeleri fetch değil aracı izlemeli');
+
+  // İzinli bir alan adına (göreli adresle) yönlendirme izlenir
+  const up2 = script(redirect(301, '/video/1'), ok('tamam', 'text/html'));
+  const res2 = await relay(r('https://www.xvideos.com/a'), {}, up2);
+  assert.equal(res2.status, 200);
+  assert.equal(await res2.text(), 'tamam');
+  assert.equal(up2.calls[1].url, 'https://www.xvideos.com/video/1');
+});
+
+test('yönlendirme: yerel ağ, metadata, kimlik bilgisi ve port hedefleri reddedilir', async () => {
+  for (const loc of ['http://169.254.169.254/latest/meta-data/', 'http://127.0.0.1/', 'http://[::1]/', 'http://localhost/',
+    'https://www.xvideos.com:8443/', 'https://user:pass@www.xvideos.com/', 'http://10.0.0.1/', 'file:///etc/passwd',
+    'http://metadata.google.internal/', 'http://2130706433/']) {
+    const up = script(redirect(302, loc), ok());
+    const res = await relay(r('https://www.xvideos.com/'), {}, up);
+    assert.ok([403, 502].includes(res.status), `${loc} -> ${res.status}`);
+    assert.equal(up.calls.length, 1, loc);
+  }
+  // Aynı denetimler doğrudan istenen adreslere de uygulanır (EXTRA_HOSTS yanlış yapılandırılsa bile)
+  const env = { EXTRA_HOSTS: '127.0.0.1,localhost,internal-host' };
+  for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://internal-host/', 'https://user@www.pornhub.com/', 'https://www.pornhub.com:444/']) {
+    const up = script(ok());
+    assert.equal((await relay(r(u), env, up)).status, 403, u);
+    assert.equal(up.calls.length, 0, u);
+  }
+});
+
+test('adres denetimi yardımcıları', () => {
+  const policy = { allows: () => true, httpOK: (h) => h === 'www.doeda.com' };
+  assert.equal(checkTarget(new URL('https://www.pornhub.com/'), policy), null);
+  assert.equal(checkTarget(new URL('https://www.pornhub.com:443/'), policy), null, 'varsayılan port yazılsa da geçerli');
+  assert.match(checkTarget(new URL('http://www.pornhub.com/'), policy), /https/);
+  assert.equal(checkTarget(new URL('http://www.doeda.com/'), policy), null);
+  for (const h of ['127.0.0.1', '[::1]', 'localhost', 'router.lan', 'nas.local', 'x.internal', 'intranet']) assert.ok(isPrivateHost(h), h);
+  for (const h of ['www.pornhub.com', 'doe.customcdn.org']) assert.ok(!isPrivateHost(h), h);
+});
+
+test('yönlendirme: https -> http yalnızca http sitelerine; en fazla 5 yönlendirme; döngü yok', async () => {
+  const down = script(redirect(302, 'http://www.xvideos.com/'), ok());
+  assert.equal((await relay(r('https://www.xvideos.com/'), {}, down)).status, 403);
+  assert.equal(down.calls.length, 1);
+
+  // Doeda yalnızca http sunuyor: https -> http yönlendirmesi ona izinli
+  const doeda = script(redirect(301, 'http://www.doeda.com/x'), ok('[]'));
+  assert.equal((await relay(r('https://www.doeda.com/x'), {}, doeda)).status, 200);
+
+  // http -> https yükseltmesi her zaman izinli
+  const up = script(redirect(301, 'https://www.doeda.one/a'), ok());
+  assert.equal((await relay(r('https://doeda.one/a'), {}, up)).status, 200);
+
+  let n = 0;
+  const chain = script(() => redirect(302, `https://www.xvideos.com/${++n}`));
+  const many = await relay(r('https://www.xvideos.com/0'), {}, chain);
+  assert.equal(many.status, 502);
+  assert.equal(chain.calls.length, LIMITS.maxRedirects + 1, 'ilk istek + 5 yönlendirme');
+
+  const loop = script(redirect(302, 'https://www.xvideos.com/b'), redirect(302, 'https://www.xvideos.com/a'));
+  assert.equal((await relay(r('https://www.xvideos.com/a'), {}, loop)).status, 508);
+  assert.equal(loop.calls.length, 2);
+
+  const bad = script(redirect(302, 'http://[bozuk'));
+  assert.equal((await relay(r('https://www.xvideos.com/'), {}, bad)).status, 502);
+});
+
+test('yönlendirme: POST 307/308 metodu ve gövdeyi korur, 301/302/303 GET olur', async () => {
+  for (const [status, method, hasBody] of [[307, 'POST', true], [308, 'POST', true], [301, 'GET', false], [302, 'GET', false], [303, 'GET', false]]) {
+    const up = script(redirect(status, 'https://jetplayer.net/ajax_sources.php'), ok('{"source":[]}'));
+    const res = await relay(r('https://www.canlitvnews3.xyz/ajax_sources.php', { method: 'POST', body: 'vid=1&ord=0',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }), {}, up);
+    assert.equal(res.status, 200, String(status));
+    const second = up.calls[1].init;
+    assert.equal(second.method, method, String(status));
+    assert.equal(!!second.body, hasBody, String(status));
+    if (hasBody) {
+      assert.equal(new TextDecoder().decode(second.body), 'vid=1&ord=0');
+      assert.equal(second.headers['Content-Type'], 'application/x-www-form-urlencoded');
+    } else assert.equal(second.headers['Content-Type'], undefined);
+    assert.equal(second.headers.Referer, undefined, 'ref verilmediyse Referer yok');
+  }
+});
+
+test('sınırlar: POST gövdesi, yanıt boyutu ve zaman aşımı', async () => {
+  const up = script(ok());
+  const big = 'x'.repeat(LIMITS.maxPostBytes + 1);
+  assert.equal((await relay(r('https://www.doeda.one/x', { method: 'POST', body: big }), {}, up)).status, 413);
+  assert.equal(up.calls.length, 0);
+
+  // Content-Length bildirilen büyük yanıt hemen reddedilir
+  const huge = script(ok('x', 'text/html', { 'Content-Length': String(LIMITS.maxRelayBytes + 1) }));
+  assert.equal((await relay(r('https://www.xvideos.com/'), {}, huge)).status, 502);
+
+  // Content-Length bildirmeden sınırı aşan yanıt akış sırasında kesilir
+  const small = { ...LIMITS, maxRelayBytes: 10 };
+  const res = await relay(r('https://www.xvideos.com/'), {}, script(ok('0123456789ABCDEF', 'text/html')), small);
+  assert.equal(res.status, 200);
+  await assert.rejects(res.text(), 'sınırı aşan gövde okunamamalı');
+  const fits = await relay(r('https://www.xvideos.com/'), {}, script(ok('0123456789', 'text/html')), small);
+  assert.equal(await fits.text(), '0123456789');
+
+  // Zaman aşımı: cevap vermeyen sunucu 504 ile kesilir ve istek iptal edilir
+  let aborted = false;
+  const hang = async (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => { aborted = true; reject(new DOMException('iptal', 'AbortError')); }));
+  const slow = await relay(r('https://www.xvideos.com/'), {}, hang, { ...LIMITS, timeoutMs: 20 });
+  assert.equal(slow.status, 504);
+  assert.ok(aborted, 'dış istek iptal edilmeli');
+
+  // Bağlantı hatası: iç ayrıntı sızdırılmaz
+  const boom = async () => { throw new Error('ECONNREFUSED 10.1.2.3:443 iç ayrıntı'); };
+  const failed = await relay(r('https://www.xvideos.com/'), {}, boom);
+  assert.equal(failed.status, 502);
+  assert.doesNotMatch(JSON.stringify(await failed.json()), /ECONNREFUSED|10\.1\.2\.3/);
+});
+
+test('aracıdan geçen içerik bu sitenin adresinde betik çalıştıramaz', async () => {
+  const res = await relay(r('https://www.xvideos.com/'), {}, script(ok('<script>alert(1)</script>', 'text/html')));
+  assert.match(res.headers.get('Content-Security-Policy'), /sandbox/);
+  assert.match(res.headers.get('Content-Security-Policy'), /default-src 'none'/);
+  assert.equal(res.headers.get('Cross-Origin-Resource-Policy'), 'same-origin');
+  // 304/204 gibi gövdesiz yanıtlar hata vermeden iletilir
+  assert.equal((await relay(r('https://www.xvideos.com/'), {}, script(new Response(null, { status: 304 })))).status, 304);
+  // Yukarı akış hata kodları aynen iletilir
+  assert.equal((await relay(r('https://www.xvideos.com/'), {}, script(new Response('yok', { status: 404, headers: { 'Content-Type': 'text/html' } })))).status, 404);
+});
+
+test('CORS: başka sitelerin Origin göndermeyen tarayıcı istekleri ve ön kontroller', async () => {
+  const target = 'https://api.redtube.com/?a=1';
+  assert.equal((await relay(r(target, { headers: { 'Sec-Fetch-Site': 'cross-site' } }), {}, script(ok()))).status, 403);
+  assert.equal((await relay(r(target, { headers: { 'Sec-Fetch-Site': 'same-origin' } }), {}, script(ok()))).status, 200);
+  assert.equal((await relay(r(target, { headers: { Origin: 'null' } }), {}, script(ok()))).status, 403, 'kum havuzlu çerçeveler (Origin: null)');
+  const foreignPre = await relay(r(target, { method: 'OPTIONS', headers: { Origin: 'https://baska.example' } }), {}, script(ok()));
+  assert.equal(foreignPre.status, 403);
+  assert.equal(foreignPre.headers.get('Access-Control-Allow-Origin'), null);
+  const pre = await relay(r(target, { method: 'OPTIONS', headers: { Origin: APP, 'Access-Control-Request-Method': 'POST' } }), {}, script(ok()));
+  assert.equal(pre.headers.get('Access-Control-Allow-Headers'), 'Content-Type');
+  assert.equal(pre.headers.get('Access-Control-Allow-Origin'), APP);
+  const same = await relay(r(target, { headers: { Origin: APP } }), {}, script(ok()));
+  assert.equal(same.headers.get('Vary'), 'Origin');
+  // CORS izni olan bir sitede bile izin listesi dışı adres reddedilir (CORS güvenliğin yerine geçmez)
+  const up = script(ok());
+  assert.equal((await relay(r('https://example.com/', { headers: { Origin: APP } }), {}, up)).status, 403);
+  assert.equal(up.calls.length, 0);
+  // Hata yanıtları da tarayıcının okuyabileceği CORS başlığını taşır
+  assert.equal((await relay(r('https://example.com/', { headers: { Origin: APP } }), {}, up)).headers.get('Access-Control-Allow-Origin'), APP);
+});
+
+test('görsel aracısı: yönlendirme denetimi, SVG engeli, hata kodları, boyut sınırı', async () => {
+  const img = (u) => req('/img?u=' + encodeURIComponent(u));
+  const up = script(redirect(302, 'https://evil.example/a.jpg'), ok('JPEG', 'image/jpeg'));
+  assert.equal((await imageProxy(img('https://pix-fl.phncdn.com/a.jpg'), {}, up)).status, 403);
+  assert.equal(up.calls.length, 1);
+  const cdn = script(redirect(302, 'https://ei.phncdn.com/b.jpg'), ok('JPEG', 'image/jpeg'));
+  const moved = await imageProxy(img('https://pix-fl.phncdn.com/a.jpg'), {}, cdn);
+  assert.equal(moved.status, 200);
+  assert.equal(moved.headers.get('Cross-Origin-Resource-Policy'), 'same-origin');
+  assert.equal(cdn.calls[1].init.headers.Referer, 'https://www.pornhub.com/');
+
+  assert.equal((await imageProxy(img('https://pix-fl.phncdn.com/a.svg'), {}, script(ok('<svg onload=alert(1)>', 'image/svg+xml')))).status, 415);
+  assert.equal((await imageProxy(img('https://pix-fl.phncdn.com/a.jpg'), {}, script(ok('<html>', 'text/html')))).status, 415);
+  const missing = await imageProxy(img('https://pix-fl.phncdn.com/a.jpg'), {}, script(new Response('<html>yok', { status: 404, headers: { 'Content-Type': 'text/html' } })));
+  assert.equal(missing.status, 404);
+  assert.equal(await missing.text(), '', 'hata sayfasının gövdesi geçmez');
+  assert.equal((await imageProxy(img('http://pix-fl.phncdn.com/a.jpg'), {}, script(ok('J', 'image/jpeg')))).status, 403, 'http yalnızca http sitelerine');
+  assert.equal((await imageProxy(img('http://www.doeda.com/a.jpg'), {}, script(ok('J', 'image/jpeg')))).status, 200);
+  assert.equal((await imageProxy(img('https://pix-fl.phncdn.com/a.jpg'), {}, script(ok('J', 'image/jpeg', { 'Content-Length': String(LIMITS.maxImageBytes + 1) })))).status, 502);
+  const cross = await imageProxy(img('https://pix-fl.phncdn.com/a.jpg'), { ALLOWED_ORIGINS: 'https://k.github.io' }, script(ok('J', 'image/jpeg')));
+  assert.equal(cross.headers.get('Cross-Origin-Resource-Policy'), 'cross-origin', 'uygulama başka adresteyse gömülebilmeli');
+});
+
+test('video aracısı: yönlendirme, Range, HEAD, hata gövdesi, zaman aşımı', async () => {
+  const v = (u, init) => req('/v?u=' + encodeURIComponent(u) + '&ref=' + encodeURIComponent('https://jetplayer.net/jet/play.php?vid=1'), init);
+  const video206 = () => new Response('xx', { status: 206, headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-1/9', 'Content-Length': '2' } });
+  const up = script(redirect(302, 'https://evil.example/a.mp4'), video206());
+  assert.equal((await videoProxy(v('https://s1.jetplayer.net/a.mp4'), {}, up)).status, 403);
+  assert.equal(up.calls.length, 1);
+
+  const cdn = script(redirect(302, 'https://s2.jetplayer.net/b.mp4'), video206());
+  const res = await videoProxy(v('https://s1.jetplayer.net/a.mp4', { headers: { Range: 'bytes=0-1' } }), {}, cdn);
+  assert.equal(res.status, 206);
+  assert.equal(cdn.calls[1].init.headers.Range, 'bytes=0-1', 'Range yönlendirmeden sonra da gider');
+  assert.equal(cdn.calls[1].init.headers.Referer, 'https://jetplayer.net/jet/play.php?vid=1');
+  assert.equal(await res.text(), 'xx');
+
+  const http = script(redirect(302, 'http://s2.jetplayer.net/b.mp4'), video206());
+  assert.equal((await videoProxy(v('https://s1.jetplayer.net/a.mp4'), {}, http)).status, 403, 'https -> http reddedilir');
+
+  const odd = script(video206());
+  await videoProxy(v('https://s1.jetplayer.net/a.mp4', { headers: { Range: 'items=0-1' } }), {}, odd);
+  assert.equal(odd.calls[0].init.headers.Range, undefined, 'geçersiz Range iletilmez');
+
+  const head = await videoProxy(v('https://s1.jetplayer.net/a.mp4', { method: 'HEAD' }), {}, script(new Response(null, { status: 200, headers: { 'Content-Type': 'video/mp4', 'Content-Length': '9' } })));
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('Content-Length'), '9');
+
+  const denied = await videoProxy(v('https://s1.jetplayer.net/a.mp4'), {}, script(new Response('<html>izin yok', { status: 403, headers: { 'Content-Type': 'text/html' } })));
+  assert.equal(denied.status, 403);
+  assert.equal(await denied.text(), '', 'hata sayfası bu sitenin adresinden sunulmaz');
+
+  const hang = async (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('iptal', 'AbortError'))));
+  assert.equal((await videoProxy(v('https://s1.jetplayer.net/a.mp4'), {}, hang, { ...LIMITS, videoTimeoutMs: 20 })).status, 504);
+
+  // Başlıklar geldikten sonra zaman aşımı akışı kesmez
+  const slowBody = async () => new Response(new ReadableStream({ async start(c) { await new Promise((ok) => setTimeout(ok, 60)); c.enqueue(new TextEncoder().encode('abc')); c.close(); } }),
+    { status: 200, headers: { 'Content-Type': 'video/mp4' } });
+  const streamed = await videoProxy(v('https://s1.jetplayer.net/a.mp4'), {}, slowBody, { ...LIMITS, videoTimeoutMs: 20 });
+  assert.equal(await streamed.text(), 'abc');
+});
+
+test('worker yönlendirmesi: /r, /img ve /v doğru işleyiciye gider (sahte ağ ile)', async () => {
+  const real = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url) => { seen.push(url); return url.includes('phncdn') ? ok('J', 'image/jpeg') : url.includes('jetplayer') ? new Response('v', { headers: { 'Content-Type': 'video/mp4' } }) : ok(); };
+  try {
+    assert.equal((await worker.fetch(req('/img?u=' + encodeURIComponent('https://pix-fl.phncdn.com/a.jpg')), {})).status, 200);
+    assert.equal((await worker.fetch(req('/r?u=' + encodeURIComponent('https://www.eporner.com/api')), {})).status, 200);
+    assert.equal((await worker.fetch(req('/v?u=' + encodeURIComponent('https://s.jetplayer.net/a.mp4') + '&ref=' + encodeURIComponent('https://jetplayer.net/p')), {})).status, 200);
+    assert.deepEqual(seen, ['https://pix-fl.phncdn.com/a.jpg', 'https://www.eporner.com/api', 'https://s.jetplayer.net/a.mp4']);
+  } finally { globalThis.fetch = real; }
 });

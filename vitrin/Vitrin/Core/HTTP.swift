@@ -39,19 +39,60 @@ enum HTTP {
         return URLSession(configuration: c)
     }()
 
+    /// Bir yanıt için kabul edilen en büyük boyut (arama sayfaları birkaç yüz KB'dir).
+    static let maxResponseBytes = 8 * 1024 * 1024
+
+    /// Yalnızca https sunmayan siteler (project.yml'deki ATS istisnalarıyla aynı).
+    static let httpOnlySuffixes = ["doeda.com", "customcdn.org"]
+
+    /// http adresini https'e yükseltir (ATS genel http'ye izin vermez); istisna sitelere dokunmaz.
+    static func secure(_ url: URL) -> URL {
+        guard url.scheme?.lowercased() == "http", let host = url.host?.lowercased(),
+              !httpOnlySuffixes.contains(where: { host == $0 || host.hasSuffix("." + $0) }),
+              var c = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return url }
+        c.scheme = "https"
+        return c.url ?? url
+    }
+
     static func data(_ request: URLRequest) async throws -> Data {
         // dataTask + continuation: hem iOS'ta hem (testler için) Linux'ta çalışır.
-        let (data, response): (Data, URLResponse) = try await withCheckedThrowingContinuation { cont in
-            session.dataTask(with: request) { data, response, error in
-                if let error { cont.resume(throwing: error) }
-                else if let data, let response { cont.resume(returning: (data, response)) }
-                else { cont.resume(throwing: URLError(.badServerResponse)) }
-            }.resume()
+        // Görev iptal edilirse (eski arama, kapanan ekran) ağ isteği de hemen iptal edilir.
+        let box = TaskBox()
+        let (data, response): (Data, URLResponse) = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                let task = session.dataTask(with: request) { data, response, error in
+                    if let error { cont.resume(throwing: (error as? URLError)?.code == .cancelled ? CancellationError() : error) }
+                    else if let data, let response { cont.resume(returning: (data, response)) }
+                    else { cont.resume(throwing: URLError(.badServerResponse)) }
+                }
+                box.set(task)
+                task.resume()
+            }
+        } onCancel: {
+            box.cancel()
         }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw HTTPError.status(http.statusCode, host: request.url?.host ?? "?")
         }
+        if data.count > maxResponseBytes { throw URLError(.dataLengthExceedsMaximum) }
         return data
+    }
+
+    /// İptal sinyali, görev henüz oluşturulmadan da gelebilir; ikisini güvenle eşleştirir.
+    private final class TaskBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: URLSessionTask?
+        private var cancelled = false
+        func set(_ t: URLSessionTask) {
+            lock.lock(); defer { lock.unlock() }
+            task = t
+            if cancelled { t.cancel() }
+        }
+        func cancel() {
+            lock.lock(); defer { lock.unlock() }
+            cancelled = true
+            task?.cancel()
+        }
     }
 
     private static func request(_ url: URL, headers: [String: String]) -> URLRequest {
@@ -114,6 +155,7 @@ enum HTTP {
             }
         }
         if error is DecodingError { return "Site yanıt biçimini değiştirmiş; kaynak güncellenmeli." }
+        if error is CancellationError { return "İptal edildi." }
         return error.localizedDescription
     }
 }
