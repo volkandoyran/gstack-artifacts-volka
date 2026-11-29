@@ -138,10 +138,22 @@ jobs:
               ('Doeda One', 'https://www.doeda.one/wp-json/wp/v2/posts?per_page=2&_fields=id'),
           ]:
               st, h, body = get('/r?u=' + q(url))
-              ok = st == 200 and len(body) > 50
+              text = body.decode('utf-8', 'replace')
+              # Beklenen içerik: API'lerde JSON listesi, arama sayfalarında video blokları
+              looks = {'Pornhub': '"videos"', 'RedTube': '"videos"', 'Eporner': '"videos"',
+                       'XVideos': 'video_', 'XNXX': 'video_', 'Doeda': '"id"', 'Doeda One': '"id"'}[name]
+              ok = st == 200 and looks in text
               bad += not ok
               log(f'{"TAMAM" if ok else "SORUN"} /r {name}: {st} {h.get("Content-Type","")[:30]} {len(body)} bayt',
-                  '' if ok else body[:160].decode('utf-8', 'replace'))
+                  '' if ok else repr(text[:300]))
+              # Aynı adres doğrudan (aracısız) nasıl yanıt veriyor? Fark aracıdan mı, siteden mi?
+              if not ok:
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': UA}), timeout=20) as r:
+                          d = r.read()
+                          log(f'      doğrudan: {r.status} {r.headers.get("Content-Type","")[:30]} {len(d)} bayt, son adres {r.geturl()[:80]}')
+                  except Exception as e:
+                      log(f'      doğrudan: hata {e}')
           # Güvenlik denetimleri canlıda da geçerli olmalı
           for label, path, want in [
               ('izinsiz alan adı', '/r?u=' + q('https://example.com/'), 403),
