@@ -505,3 +505,21 @@ test('site aracıyı engellerse anlaşılır hata (sessiz "0 sonuç" ya da "biç
   const emptyNet = createNet({ relayBase: 'https://app.example/r', fetchImpl: async () => new Response('<html>' + 'x'.repeat(5000) + '</html>') });
   assert.deepEqual(await xvideos.search({ terms: ['a'], sort: 'relevance', page: 1 }, emptyNet), []);
 });
+
+test('asılı kalan (engelli) bir kaynak aramayı kilitlemez: süre aşımı, diğerleri gösterilir, canlı durum', async () => {
+  const store = createStore(memoryStorage());
+  const hanging = { id: 'hang', name: 'Hang', lang: 'en', search: (q, net) => net.json('https://blocked.example/api') };
+  const fine = { id: 'fine', name: 'Fine', lang: 'en', search: async () => [v('fine', '1', 'A working result title')] };
+  const net = createNet({ fetchImpl: (url, init) => new Promise((_, fail) => init.signal.addEventListener('abort', () => fail(new DOMException('x', 'AbortError')))) });
+  const seenPending = [];
+  const browser = createBrowser({ net, store, getProviders: () => [hanging, fine], requestTimeoutMs: 30,
+    onChange: () => seenPending.push([...browser.state.pending]) });
+  const started = Date.now();
+  await browser.refresh();
+  assert.ok(Date.now() - started < 1000, 'arama süre sınırında biter');
+  assert.deepEqual(browser.state.videos.map((x) => x.id), ['fine:1'], 'çalışan kaynağın sonuçları görünür');
+  assert.match(browser.state.failures.Hang, /zamanında yanıt vermedi/);
+  assert.equal(browser.state.loading, false);
+  assert.ok(seenPending.some((p) => p.includes('Hang') && !p.includes('Fine')), 'biten kaynak listeden çıkar, bekleyen görünür');
+  assert.deepEqual(browser.state.pending, []);
+});

@@ -9,18 +9,22 @@ import { CATEGORIES, bilingual } from './catalog.js';
 import { DuplicateFilter } from './dedupe.js';
 import { isAllowed, isAnimated, sanitize } from './safety.js';
 import { planJobs, interleave, sortVideos, preferWith } from './planner.js';
-import { describeError, RelayNeededError } from './net.js';
+import { describeError, RelayNeededError, TimeoutError } from './net.js';
 import { runJobs, jobKey, SearchCache } from './scheduler.js';
 
 const MAX_EMPTY_PAGES = 3;
+/** Tek bir isteğin en uzun süresi. Engelli bir site bağlantıyı asılı bırakırsa arama onu beklemez. */
+export const REQUEST_TIMEOUT_MS = 12000;
 
-export function createBrowser({ net, store, getProviders, onChange = () => {}, cache = new SearchCache() }) {
+export function createBrowser({ net, store, getProviders, onChange = () => {}, cache = new SearchCache(), requestTimeoutMs = REQUEST_TIMEOUT_MS }) {
   const state = {
     selected: new Set(), freeText: '', combine: 'all', sort: 'relevance',
     videos: [], failures: {}, loading: false, hiddenDuplicates: 0, hiddenWatched: 0,
     alternates: new Map(), skippedForRelay: [],
     /** kaynak adı -> { ms, count, error, cached, at } (bu aramanın tüm sayfaları boyunca) */
     sources: {},
+    /** Yanıtı hâlâ beklenen kaynakların adları (canlı) */
+    pending: [],
   };
   let page = 1, canLoadMore = true, seen = new Set(), generation = 0, emptyStreak = 0;
   let exhausted = new Set();          // jobKey -> artık sorulmayacak
@@ -35,10 +39,21 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
     return { en: sanitize(t.en), tr: sanitize(t.tr) };
   }
 
-  /** Sağlayıcıya, iptal sinyalini kendiliğinden ileten bir ağ nesnesi verilir. */
+  /**
+   * Sağlayıcıya verilen ağ nesnesi: aramanın iptal sinyalini iletir ve her isteğe süre sınırı koyar.
+   */
   function scopedNet(signal) {
     const scoped = Object.create(net);
-    scoped.text = (url, options = {}) => net.text(url, { ...options, signal });
+    scoped.text = (url, options = {}) => {
+      const ctrl = new AbortController();
+      let timedOut = false;
+      const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, requestTimeoutMs);
+      const forward = () => ctrl.abort();
+      if (signal.aborted) ctrl.abort(); else signal.addEventListener('abort', forward, { once: true });
+      return net.text(url, { ...options, signal: ctrl.signal })
+        .catch((e) => { throw timedOut ? new TimeoutError(new URL(url).host) : e; })
+        .finally(() => { clearTimeout(timer); signal.removeEventListener('abort', forward); });
+    };
     scoped.json = async (url, options) => JSON.parse(await scoped.text(url, options));
     return scoped;
   }
@@ -58,8 +73,19 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
     }).filter((job) => !exhausted.has(jobKey(job)));
 
     const signal = controller.signal;
-    const results = await runJobs(jobs, { run: (job) => job.provider.search(job.query, scopedNet(signal)), cache, signal });
+    // Canlı durum: bir kaynağın tüm işleri bitince "bekleniyor" listesinden çıkar.
+    const remaining = new Map();
+    for (const job of jobs) remaining.set(job.provider.name, (remaining.get(job.provider.name) || 0) + 1);
+    state.pending = [...remaining.keys()];
+    onChange();
+    const onResult = (i) => {
+      const name = jobs[i].provider.name;
+      remaining.set(name, remaining.get(name) - 1);
+      if (remaining.get(name) <= 0 && gen === generation) { state.pending = state.pending.filter((n) => n !== name); onChange(); }
+    };
+    const results = await runJobs(jobs, { run: (job) => job.provider.search(job.query, scopedNet(signal)), cache, signal, onResult });
     if (gen !== generation) return;   // bu arada yeni arama başlamış (istekleri iptal edildi)
+    state.pending = [];
 
     const errors = {};
     const sources = { ...state.sources };

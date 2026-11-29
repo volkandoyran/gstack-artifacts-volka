@@ -19,6 +19,11 @@ export function looksBlocked(text) {
   return t.length < 4000 && (/please visit/i.test(t) || /location\W*\W*\[?["']?(rep|replace|href)/i.test(t) || /<title>\.?<\/title>/i.test(t));
 }
 
+/** Site belirlenen sürede yanıt vermedi (engelli sitelerde bağlantı çoğu zaman sonsuza dek asılı kalır). */
+export class TimeoutError extends Error {
+  constructor(host) { super(`${host} zamanında yanıt vermedi`); this.name = 'TimeoutError'; this.host = host; }
+}
+
 export class HttpError extends Error {
   constructor(status, host) { super(`${host} hata döndürdü (HTTP ${status})`); this.name = 'HttpError'; this.status = status; }
 }
@@ -89,6 +94,7 @@ export function describeError(e) {
   if (e instanceof HttpError) {
     return e.status === 403 || e.status === 451 ? `${e.message}. VPN/DNS açık mı?` : e.message;
   }
+  if (e instanceof TimeoutError) return `${e.host} zamanında yanıt vermedi — site engelli olabilir. VPN/DNS açıkken tekrar dene.`;
   if (e?.name === 'AbortError') return 'İptal edildi.';
   if (e instanceof BlockedError) return `${e.host}, aracının (Cloudflare) isteğini engelliyor; bu kaynak web sürümünde şu an kullanılamıyor. iOS uygulamasında telefondan doğrudan çalışır.`;
   if (e instanceof SyntaxError) return 'Site yanıt biçimini değiştirmiş; kaynak güncellenmeli.';

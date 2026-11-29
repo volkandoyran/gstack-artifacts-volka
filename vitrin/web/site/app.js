@@ -152,7 +152,8 @@ function sourceHealth() {
     const s = S.sources[p.name];
     if (disabled.includes(p.id)) return { name: p.name, state: 'off', detail: 'Kapalı' };
     if (p.relayForSearch && !net.hasRelay) return { name: p.name, state: 'off', detail: 'Aracı gerekli' };
-    if (!s) return { name: p.name, state: 'off', detail: 'Henüz aranmadı' };
+    if (S.pending.includes(p.name)) return { name: p.name, state: 'wait', detail: 'Aranıyor…' };
+    if (!s) return { name: p.name, state: 'off', detail: S.loading ? 'Sırada' : 'Henüz aranmadı' };
     if (s.error) return { name: p.name, state: 'bad', detail: s.error };
     const detail = s.cached ? `${s.count} sonuç · önbellekten` : `${s.count} sonuç · ${(s.ms / 1000).toFixed(1).replace('.', ',')} sn`;
     return { name: p.name, state: !s.cached && s.ms > 4000 ? 'warn' : 'ok', detail: s.ms > 4000 && !s.cached ? detail + ' · yavaş' : detail };

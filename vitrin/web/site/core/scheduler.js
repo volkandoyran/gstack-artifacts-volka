@@ -38,12 +38,12 @@ export class SearchCache {
  * İşleri çalıştırır. Her iş için { videos, error, ms, cached } döndürür (iş sırasıyla).
  * Bir kaynağın hatası diğerlerini durdurmaz. `signal` iptal edilirse bekleyen işler başlamaz.
  */
-export async function runJobs(jobs, { run, cache = null, signal = null, perProvider = PER_PROVIDER, now = () => performance.now() }) {
+export async function runJobs(jobs, { run, cache = null, signal = null, perProvider = PER_PROVIDER, now = () => performance.now(), onResult = null }) {
   const results = new Array(jobs.length);
   const byProvider = new Map();
   jobs.forEach((job, i) => {
     const hit = cache?.get(cacheKey(job));
-    if (hit) { results[i] = { videos: hit, error: null, ms: 0, cached: true }; return; }
+    if (hit) { results[i] = { videos: hit, error: null, ms: 0, cached: true }; onResult?.(i, results[i]); return; }
     if (!byProvider.has(job.provider.id)) byProvider.set(job.provider.id, []);
     byProvider.get(job.provider.id).push(i);
   });
@@ -52,6 +52,7 @@ export async function runJobs(jobs, { run, cache = null, signal = null, perProvi
     while (queue.length) {
       const i = queue.shift();
       if (signal?.aborted) { results[i] = { videos: [], error: null, ms: 0, cancelled: true }; continue; }
+      // Her iş bitince haber verilir: arayüz hangi kaynağın beklendiğini canlı gösterebilsin.
       const start = now();
       try {
         const videos = await run(jobs[i], signal);
@@ -60,6 +61,7 @@ export async function runJobs(jobs, { run, cache = null, signal = null, perProvi
       } catch (error) {
         results[i] = { videos: [], error, ms: Math.round(now() - start), cached: false, cancelled: !!signal?.aborted };
       }
+      if (!signal?.aborted) onResult?.(i, results[i]);
     }
   };
   const pools = [];
