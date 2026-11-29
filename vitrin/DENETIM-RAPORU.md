@@ -120,3 +120,9 @@ Satır numaraları bu raporun yazıldığı commit'teki dosyalara göredir.
 - **Gömülü oynatıcılarda devam ettirme yok:** Konum okunamıyor.
 - **Bu ortamda yapılamayanlar:** iOS arayüzünün gerçek cihazda görsel denetimi (ekran görüntüsü yok). Derleme ve simülatör GitHub Actions'ta (macOS) yapılıyor.
 - **Cloudflare otomatik yayını:** `CLOUDFLARE_API_TOKEN` ve `CLOUDFLARE_ACCOUNT_ID` GitHub gizli anahtarları eklenmedikçe yayın elle yapılıyor.
+
+## Not: IPA güncellemeleri
+
+Kullanıcı isteğiyle yeni IPA yayınlanması şimdilik durduruldu (son yayınlanan: 1.3, yapı 15).
+iOS derlemesi ve testleri sürüyor. Ayrıntı ve yeniden açma yolu: `NOTLAR.md`.
+

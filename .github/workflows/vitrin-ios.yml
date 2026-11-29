@@ -227,9 +227,14 @@ jobs:
             vitrin/build-device.log
           if-no-files-found: warn
 
+  # IPA güncellemeleri kullanıcının isteğiyle ŞİMDİLİK DURDURULDU (bkz. vitrin/NOTLAR.md).
+  # Derleme ve testler çalışmaya devam eder; yalnızca yeni IPA siteye konmaz ve depoya yazılmaz.
+  # Yeniden açmak için: GitHub > Settings > Secrets and variables > Actions > Variables >
+  # IPA_YAYINLA = acik
   ipa-yayinla:
     name: IPA'yı siteye koy ve yayınla
     needs: ios
+    if: vars.IPA_YAYINLA == 'acik'
     permissions:
       contents: write
       actions: read
