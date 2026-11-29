@@ -2,10 +2,21 @@
 import { signature } from './dedupe.js';
 
 export function createStore(storage) {
+  // Okunan değerler bellekte tutulur: her kart çiziminde (favori, ilerleme) localStorage'ı yeniden
+  // ayrıştırmamak için. Yazınca güncellenir; başka sekmede değişirse 'storage' olayıyla boşaltılır.
+  const memo = new Map();
   const read = (key, fallback) => {
-    try { const raw = storage.getItem(key); return raw == null ? fallback : JSON.parse(raw); } catch { return fallback; }
+    if (memo.has(key)) return memo.get(key);
+    let value = fallback;
+    try { const raw = storage.getItem(key); if (raw != null) value = JSON.parse(raw); } catch { /* bozuk kayıt */ }
+    memo.set(key, value);
+    return value;
   };
-  const write = (key, value) => { try { storage.setItem(key, JSON.stringify(value)); } catch { /* dolu / kapalı */ } };
+  const write = (key, value) => {
+    memo.set(key, value);
+    try { storage.setItem(key, JSON.stringify(value)); } catch { /* dolu / kapalı */ }
+  };
+  if (typeof addEventListener === 'function') addEventListener('storage', () => memo.clear());
 
   const DEFAULTS = { ageConfirmed: false, dedupeLevel: 1, hideWatched: false, disabled: [], customSites: [], relayURL: '', unguarded: [] };
   const HISTORY_LIMIT = 4000, FAVORITE_LIMIT = 500, RECENT_LIMIT = 60, SEARCH_LIMIT = 8;
@@ -66,7 +77,7 @@ export function createStore(storage) {
     get favorites() { return read('vitrin.favorites', []); },
     isFavorite(v) { return this.favorites.some((f) => f.id === v.id); },
     toggleFavorite(v) {
-      const list = this.favorites;
+      const list = this.favorites.slice();
       const i = list.findIndex((f) => f.id === v.id);
       if (i >= 0) list.splice(i, 1); else list.unshift(v);
       write('vitrin.favorites', list.slice(0, FAVORITE_LIMIT));

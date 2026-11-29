@@ -20,6 +20,15 @@ const HTTP_ONLY_SUFFIXES = ['doeda.com', 'customcdn.org'];
 
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const SECURITY = { 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
+// Uygulamanın kendi sayfaları: yalnızca kendi betikleri çalışır, başka siteler çerçeveye alamaz.
+// Görseller, videolar ve oynatıcı çerçeveleri sitelerden doğrudan (https) yüklenir; Eporner ve
+// Doeda One API'leri doğrudan okunur (connect-src https:).
+export const APP_CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' https: data: blob:", "media-src 'self' https: blob:", "frame-src https:",
+  "connect-src 'self' https:", "worker-src 'self'", "manifest-src 'self'",
+  "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join('; ');
 // Aracıdan geçen yabancı içerik (HTML, SVG …) bu sitenin adresinde açılsa bile betik çalıştıramaz.
 const PROXIED = { ...SECURITY, 'Content-Security-Policy': "default-src 'none'; sandbox" };
 
@@ -374,6 +383,10 @@ export default {
       out.headers.set('Cache-Control', 'no-cache');
     }
     if (url.pathname === '/ipa/surum.json') out.headers.set('Cache-Control', 'no-cache');
+    if (/^text\/html/i.test(out.headers.get('Content-Type') || '')) {
+      out.headers.set('Content-Security-Policy', APP_CSP);
+      out.headers.set('X-Frame-Options', 'DENY');
+    }
     return out;
   },
 };

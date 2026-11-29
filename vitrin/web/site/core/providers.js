@@ -263,13 +263,14 @@ export function parseJetSources(text) {
   let obj;
   try { obj = JSON.parse(text); } catch { return { videos: [], failed: true }; }
   const out = { videos: [], failed: String(obj.status) === 'false' || String(obj.status) === '0', alternative: obj.alternative || null, iframe: null };
-  if (typeof obj.iframe === 'string' && obj.iframe) out.iframe = obj.iframe.startsWith('//') ? 'https:' + obj.iframe : obj.iframe;
+  if (typeof obj.iframe === 'string' && obj.iframe) out.iframe = secureURL(obj.iframe.startsWith('//') ? 'https:' + obj.iframe : obj.iframe);
   const list = Array.isArray(obj.source) ? obj.source : typeof obj.source === 'string' ? [{ file: obj.source }] : [];
   const seen = new Set();
   for (const s of list) {
     let file = typeof s.file === 'string' ? s.file : '';
     if (file.startsWith('//')) file = 'https:' + file;
     if (!/^https?:\/\//.test(file)) continue;
+    file = secureURL(file);
     const height = parseInt((/(\d{3,4})/.exec(String(s.label || '')) || [])[1] || '0', 10);
     if (seen.has(height)) continue;
     seen.add(height);

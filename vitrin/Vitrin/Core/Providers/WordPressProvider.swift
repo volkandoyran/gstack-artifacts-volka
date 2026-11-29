@@ -200,7 +200,7 @@ struct WordPressProvider: ContentProvider {
         }
         if let s = obj["status"] { out.failed = "\(s)" == "false" || "\(s)" == "0" }
         out.alternative = obj["alternative"] as? String
-        if let f = obj["iframe"] as? String, !f.isEmpty { out.iframe = URL(string: f.hasPrefix("//") ? "https:" + f : f) }
+        if let f = obj["iframe"] as? String, !f.isEmpty { out.iframe = URL(string: f.hasPrefix("//") ? "https:" + f : f).map(HTTP.secure) }
         var files: [(String, String)] = []
         if let list = obj["source"] as? [[String: Any]] {
             for s in list {
@@ -211,7 +211,8 @@ struct WordPressProvider: ContentProvider {
         }
         var seen = Set<Int>()
         for (file, label) in files {
-            guard let u = URL(string: file.hasPrefix("//") ? "https:" + file : file), u.scheme != nil else { continue }
+            guard let found = URL(string: file.hasPrefix("//") ? "https:" + file : file), found.scheme != nil else { continue }
+            let u = HTTP.secure(found)   // ATS genel http'ye izin vermez
             let height = Int(Rx.first(#"(\d{3,4})"#, in: label)?[1] ?? "") ?? 0
             if seen.insert(height).inserted { out.variants.append(StreamVariant(height: height, url: u)) }
         }

@@ -418,3 +418,16 @@ test('worker yönlendirmesi: /r, /img ve /v doğru işleyiciye gider (sahte ağ 
     assert.deepEqual(seen, ['https://pix-fl.phncdn.com/a.jpg', 'https://www.eporner.com/api', 'https://s.jetplayer.net/a.mp4']);
   } finally { globalThis.fetch = real; }
 });
+
+test('uygulama sayfaları sıkı CSP ve çerçeveleme koruması ile sunulur; JSON ve dosyalar değil', async () => {
+  const env = { ASSETS: { fetch: async (r) => new URL(r.url).pathname.endsWith('.js')
+    ? new Response('x', { headers: { 'Content-Type': 'text/javascript' } })
+    : new Response('<html>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } }) } };
+  const page = await worker.fetch(req('/'), env);
+  const csp = page.headers.get('Content-Security-Policy');
+  assert.match(csp, /script-src 'self'(;|$)/, 'satır içi / yabancı betik yok');
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /object-src 'none'/);
+  assert.equal(page.headers.get('X-Frame-Options'), 'DENY');
+  assert.equal((await worker.fetch(req('/app.js'), env)).headers.get('Content-Security-Policy'), null);
+});

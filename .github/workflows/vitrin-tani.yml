@@ -1,4 +1,4 @@
-name: Vitrin tanı — Türk siteleri
+name: Vitrin tanı — Türk siteleri ve yayındaki aracı
 
 # Doeda ve Doeda One oynatıcılarının video adreslerini nasıl verdiğini adım adım dener
 # (yazı sayfası -> oynatıcı sayfası -> kaynak isteği). Video adresleri kısaltılarak yazılır.
@@ -100,4 +100,56 @@ jobs:
                       except Exception:
                           log(f'  kaynak isteği #{attempt+1}:', st, ct.split(';')[0], js[:160].replace('\n', ' '))
           open(os.environ['GITHUB_STEP_SUMMARY'], 'a').write('## Türk siteleri tanısı\n```\n' + '\n'.join(out) + '\n```\n')
+          PY
+
+      - name: Yayındaki aracı — yabancı kaynaklar, yönlendirme ve güvenlik
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request, urllib.parse
+          APP = 'https://vitrin.vitrin-web.workers.dev'
+          q = lambda u: urllib.parse.quote(u, safe='')
+          out = []
+          def log(*a):
+              line = ' '.join(str(x) for x in a); print(line); out.append(line)
+          def get(path, headers=None, data=None):
+              req = urllib.request.Request(APP + path, data=data, headers=headers or {})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, r.headers, r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.headers, e.read()
+          bad = 0
+          # Her kaynağın gerçek arama adresi aracıdan geçmeli (yönlendirme izin listesi kırılmamalı)
+          for name, url in [
+              ('Pornhub', 'https://www.pornhub.com/webmasters/search?search=massage&page=1&thumbsize=large_hd'),
+              ('RedTube', 'https://api.redtube.com/?data=redtube.Videos.searchVideos&output=json&search=massage&page=1'),
+              ('XVideos', 'https://www.xvideos.com/?k=massage&p=0'),
+              ('XNXX', 'https://www.xnxx.com/search/massage'),
+              ('Eporner', 'https://www.eporner.com/api/v2/video/search/?query=massage&per_page=5&format=json'),
+              ('Doeda', 'http://www.doeda.com/wp-json/wp/v2/posts?per_page=2&_fields=id'),
+              ('Doeda One', 'https://www.doeda.one/wp-json/wp/v2/posts?per_page=2&_fields=id'),
+          ]:
+              st, h, body = get('/r?u=' + q(url))
+              ok = st == 200 and len(body) > 50
+              bad += not ok
+              log(f'{"TAMAM" if ok else "SORUN"} /r {name}: {st} {h.get("Content-Type","")[:30]} {len(body)} bayt',
+                  '' if ok else body[:160].decode('utf-8', 'replace'))
+          # Güvenlik denetimleri canlıda da geçerli olmalı
+          for label, path, want in [
+              ('izinsiz alan adı', '/r?u=' + q('https://example.com/'), 403),
+              ('metadata adresi', '/r?u=' + q('http://169.254.169.254/'), 403),
+              ('standart dışı port', '/r?u=' + q('https://www.xvideos.com:8443/'), 403),
+              ('kimlik bilgili adres', '/r?u=' + q('https://a:b@www.xvideos.com/'), 403),
+              ('görsel aracısı yabancı alan', '/img?u=' + q('https://example.com/a.jpg'), 403),
+          ]:
+              st, _, _ = get(path)
+              bad += st != want
+              log(f'{"TAMAM" if st == want else "SORUN"} {label}: {st} (beklenen {want})')
+          st, h, _ = get('/r?u=' + q('https://www.xvideos.com/'), headers={'Sec-Fetch-Site': 'cross-site'})
+          log(f'{"TAMAM" if st == 403 else "SORUN"} başka siteden istek: {st}'); bad += st != 403
+          st, h, _ = get('/')
+          csp = h.get('Content-Security-Policy', '')
+          log(f'{"TAMAM" if "frame-ancestors" in csp else "SORUN"} uygulama CSP: {csp[:60]}…'); bad += 'frame-ancestors' not in csp
+          open(os.environ['GITHUB_STEP_SUMMARY'], 'a').write('## Yayındaki aracı\n```\n' + '\n'.join(out) + '\n```\n')
+          raise SystemExit(1 if bad else 0)
           PY

@@ -195,7 +195,9 @@ function browseHead() {
         h('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); e.target.q.blur(); runSearch(e.target.q.value); } },
           icon('search'),
           h('input', { name: 'q', type: 'search', value: draft, placeholder: 'Ara — Türkçe ya da İngilizce', 'aria-label': 'Ara',
-            autocomplete: 'off', enterkeyhint: 'search' }),
+            autocomplete: 'off', enterkeyhint: 'search',
+            onfocus: (e) => e.target.closest('.searchwrap')?.classList.add('open'),
+            onblur: (e) => { const w = e.target.closest('.searchwrap'); setTimeout(() => w?.classList.remove('open'), 250); } }),
           (draft || S.freeText) && h('button', { class: 'clear-q', type: 'button', 'aria-label': 'Aramayı temizle',
             onclick: (e) => { e.currentTarget.form.q.value = ''; runSearch(''); } }, icon('x'))),
         searches.length > 0 && h('div', { class: 'recent' }, h('small', {}, 'Son aramalar'),
@@ -453,7 +455,7 @@ async function loadPlayback() {
   if (!p) return;
   const target = p.current;
   Object.assign(p, { status: 'loading', source: null, error: null, note: null, variant: 0,
-    resumeAt: store.resumePosition(p.video), resumed: false, guarded: !unguardedSites().includes(target.providerID) });
+    resumeAt: store.resumePosition(p.video), seekTo: 0, guarded: !unguardedSites().includes(target.providerID) });
   renderPlayer();
   try {
     const provider = getProviders().find((x) => x.id === target.providerID);
@@ -467,8 +469,7 @@ async function loadPlayback() {
     if (!source || (!source.embed && !source.videos)) throw new Error('Oynatılabilir kaynak bulunamadı.');
     Object.assign(p, { status: 'ready', source });
     store.markWatched(p.video);   // "İzlediklerimi gizle" için
-    if (!store.recent.some((e) => e.video.id === p.video.id)) store.saveProgress(p.video, 0, p.video.durationSec);
-    else if (!source.videos) store.saveProgress(p.video, store.resumePosition(p.video), p.video.durationSec);
+    store.saveProgress(p.video, store.resumePosition(p.video), p.video.durationSec);   // Geçmiş'te başa gelir
   } catch (e) {
     if (ui.player !== p || p.current !== target) return;
     Object.assign(p, { status: 'failed', error: describeError(e) });
@@ -512,7 +513,8 @@ function playerFrame(p) {
       referrerpolicy: 'no-referrer', onerror: () => onVideoError(p),
       ontimeupdate: () => { if (Date.now() - lastSave > 5000) { lastSave = Date.now(); saveProgressOf(p); } },
       onpause: () => saveProgressOf(p) });
-    if (p.resumeAt > 0) el.addEventListener('loadedmetadata', () => { el.currentTime = p.resumeAt; p.resumed = p.resumed || p.resumeAt; }, { once: true });
+    const start = p.seekTo || p.resumeAt;
+    if (start > 0) el.addEventListener('loadedmetadata', () => { el.currentTime = start; }, { once: true });
     return h('div', { class: 'frame' }, el);
   }
   // Korumalı çerçeve: site açılmaz; yeni pencere ve üst sayfayı değiştirme izni verilmez.
@@ -544,14 +546,15 @@ function playerOptions(p) {
         h('button', { class: 'link', type: 'button', onclick: () => {
           const el = $('player').querySelector('video');
           if (el) el.currentTime = 0;
-          p.resumeAt = 0; renderPlayer();
+          p.resumeAt = 0; p.seekTo = 0; renderPlayer();
         } }, 'Baştan başla'))));
     }
     if (p.source.videos.length > 1) {
       out.push(h('div', { class: 'option-group' }, h('small', {}, 'Kalite'),
         h('div', { class: 'row-chips', role: 'radiogroup', 'aria-label': 'Kalite' }, p.source.videos.map((v, i) => chip(v.label, i === p.variant, () => {
           const video = $('player').querySelector('video');
-          p.resumeAt = video ? video.currentTime : 0;
+          p.seekTo = video ? video.currentTime : 0;
+          p.resumeAt = 0;
           p.variant = i;
           p.note = null;
           renderPlayer();
@@ -585,13 +588,17 @@ function renderPlayer() {
 
   host.hidden = false;
   document.body.classList.add('locked');
+  const key = [p.status, p.current.id, p.source?.embed || '', p.source?.videos ? p.variant : '', p.guarded, p.error || ''].join('|');
+  const oldFrame = host.querySelector(':scope > .frame');
+  const frame = oldFrame && oldFrame.dataset.key === key ? oldFrame : playerFrame(p);
+  frame.dataset.key = key;
   host.replaceChildren(...nodes([
     h('div', { class: 'sheet-top' },
       h('button', { class: 'icon', type: 'button', 'aria-label': 'Kapat', onclick: closePlayer }, icon('back')),
       h('span', { class: 't grow' }, providerName(v.providerID)),
       h('button', { class: `icon ${fav ? 'on' : ''}`, type: 'button', 'aria-label': 'Favori', 'aria-pressed': fav ? 'true' : 'false',
         onclick: () => { store.toggleFavorite(p.video); renderPlayer(); } }, icon('heart', fav ? 'fill' : ''))),
-    playerFrame(p),
+    frame,
     h('div', { class: 'sheet-body' },
       h('h1', {}, v.title),
       meta.length ? h('div', { class: 'meta-row' }, meta) : null,

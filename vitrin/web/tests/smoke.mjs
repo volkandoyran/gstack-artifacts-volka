@@ -194,7 +194,9 @@ try {
   assert.equal(await page.$$eval('#player .source-opt', (o) => o.length), 2, 'iki kaynak seçilebilmeli');
   await page.click('#player .source-opt:not(.on)');
   await page.waitForFunction((old) => document.querySelector('#player iframe')?.src !== old, frame.src);
+  await page.evaluate(() => { window.__frame = document.querySelector('#player iframe'); });
   await page.click('#player [aria-label="Favori"]');
+  assert.ok(await page.evaluate(() => document.querySelector('#player iframe') === window.__frame), 'favori eklemek oynatıcıyı baştan başlatmamalı');
   await shot(page, '3-oynatici.png');
   await page.click('#player [aria-label="Kapat"]');
 

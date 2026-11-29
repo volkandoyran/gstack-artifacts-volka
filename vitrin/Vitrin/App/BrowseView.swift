@@ -233,7 +233,7 @@ struct VideoCard: View {
             Theme.surface2
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .overlay {
-                    AsyncImage(url: video.thumbnail) { phase in
+                    AsyncImage(url: video.thumbnail.map(HTTP.secure)) { phase in
                         switch phase {
                         case .success(let img): img.resizable().scaledToFill().transition(.opacity)
                         case .failure: Image(systemName: "film").foregroundStyle(.secondary)

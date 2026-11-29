@@ -64,7 +64,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 0 var(--s4) calc(var(--tabbar
 .search input:focus { border-color: rgba(255, 59, 107, .6); background: var(--surface-2); }
 .search .clear-q { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border: 0; background: none; color: var(--text-3); display: grid; place-items: center; }
 .searchwrap .recent { display: none; }
-.searchwrap:focus-within .recent { display: flex; }
+.searchwrap:focus-within .recent, .searchwrap.open .recent { display: flex; }
 .recent { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-top: var(--s2); }
 .recent small { color: var(--text-3); font-size: .78rem; margin-right: 2px; }
 

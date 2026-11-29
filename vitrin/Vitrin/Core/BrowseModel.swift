@@ -112,6 +112,8 @@ final class BrowseModel {
     private var aiTerms: (text: String, terms: BilingualTerms)?
     private var emptyStreak = 0
     private var exhausted = Set<String>()
+    /// İş -> art arda yeni video getirmeyen sayfa sayısı
+    private var strikes: [String: Int] = [:]
     private var loadTask: Task<Void, Never>?
     private let cache = SearchCache()
     private static let maxEmptyPages = 3
@@ -138,6 +140,7 @@ final class BrowseModel {
         canLoadMore = true
         emptyStreak = 0
         exhausted = []
+        strikes = [:]
         dedupe = DuplicateFilter(level: FilterSettings.dedupeLevel)
         if aiTerms?.text != freeText { aiNote = nil }
         let gen = generation
@@ -209,10 +212,12 @@ final class BrowseModel {
             s.count += r.videos.count
             if let e = r.error { s.error = e; errors[name] = e }
             stats[name] = s
-            // Yeni hiçbir video getirmeyen (ya da hata veren) iş tükenmiş sayılır; yenilemede tekrar denenir.
-            if r.error != nil || !r.videos.contains(where: { !seen.contains($0.id) }) {
-                exhausted.insert(SearchRunner.jobKey(job))
-            }
+            // Tükenen iş bir daha sorulmaz (yenilemede tekrar denenir): boş sayfa ya da hata hemen,
+            // yalnızca başka sorguların zaten getirdiği videolar 2 sayfa üst üste gelirse tükenmiş sayılır.
+            let key = SearchRunner.jobKey(job)
+            let hasNew = r.videos.contains { !seen.contains($0.id) }
+            strikes[key] = hasNew ? 0 : (strikes[key] ?? 0) + 1
+            if r.error != nil || r.videos.isEmpty || (strikes[key] ?? 0) >= 2 { exhausted.insert(key) }
             buckets.append(r.videos)
         }
         sourceStats = stats

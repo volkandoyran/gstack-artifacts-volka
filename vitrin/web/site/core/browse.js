@@ -24,6 +24,7 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
   };
   let page = 1, canLoadMore = true, seen = new Set(), generation = 0, emptyStreak = 0;
   let exhausted = new Set();          // jobKey -> artık sorulmayacak
+  let strikes = new Map();            // jobKey -> art arda yeni video getirmeyen sayfa sayısı
   let dedupe = new DuplicateFilter(1);
   let controller = null;
 
@@ -72,8 +73,12 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
       if (r.error && !(r.error instanceof RelayNeededError)) {
         s.error = errors[name] = describeError(r.error);
       }
-      // Yeni hiçbir video getirmeyen (ya da hata veren) iş tükenmiş sayılır; yenilemede tekrar denenir.
-      if (r.error || !r.videos.some((v) => !seen.has(v.id))) exhausted.add(jobKey(job));
+      // Tükenen iş bir daha sorulmaz (yenilemede tekrar denenir): boş sayfa ya da hata hemen,
+      // yalnızca başka sorguların zaten getirdiği videolar 2 sayfa üst üste gelirse tükenmiş sayılır.
+      const key = jobKey(job);
+      const hasNew = r.videos.some((v) => !seen.has(v.id));
+      strikes.set(key, hasNew ? 0 : (strikes.get(key) || 0) + 1);
+      if (r.error || !r.videos.length || strikes.get(key) >= 2) exhausted.add(key);
       return r.videos;
     });
     state.sources = sources;
@@ -109,7 +114,7 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
     refresh() {
       controller?.abort();
       controller = new AbortController();
-      generation++; page = 1; seen = new Set(); canLoadMore = true; emptyStreak = 0; exhausted = new Set();
+      generation++; page = 1; seen = new Set(); canLoadMore = true; emptyStreak = 0; exhausted = new Set(); strikes = new Map();
       Object.assign(state, { videos: [], failures: {}, alternates: new Map(), hiddenDuplicates: 0, hiddenWatched: 0, sources: {} });
       dedupe = new DuplicateFilter(store.settings.dedupeLevel);
       return load(generation);

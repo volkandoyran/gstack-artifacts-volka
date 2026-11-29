@@ -411,6 +411,15 @@ test('arama denetleyicisi: yeni arama eskisini iptal eder; tükenen kaynak tekra
   assert.equal(b2.state.sources.Long.count, 3, 'sayılar arama boyunca toplanır');
   assert.equal(b2.state.sources.Short.count, 1);
 
+  // Başka sorgunun zaten getirdiği videoları veren iş hemen değil, 2 sayfa sonra bırakılır
+  // (Echo hep Long'un ilk sayfasındaki videoyu verir; Long her sayfada yenisini verir.)
+  const echo = { id: 'echo', name: 'Echo', lang: 'en', search: async () => { calls.echo = (calls.echo || 0) + 1; return [v('long', '1', 'Long page number 1 result')]; } };
+  const long2 = { ...long, id: 'long2', name: 'Long2', search: async (q) => [v('long2', String(q.page), `Second long page ${q.page} item`), ...(q.page === 1 ? [v('long', '1', 'Long page number 1 result')] : [])] };
+  const b3 = createBrowser({ net, store, getProviders: () => [echo, long2] });
+  await b3.refresh(); await b3.loadMore(); await b3.loadMore(); await b3.loadMore();
+  assert.equal(calls.echo, 3, 'yalnızca bilinen videoları veren iş 2 sayfa daha denenir, sonra bırakılır');
+  assert.equal(b3.canLoadMore, true, 'diğer kaynak devam eder');
+
   // Yenileme tükenmiş kaynakları yeniden dener; önbellekten gelir
   await b2.refresh();
   assert.equal(calls.short, 2, 'aynı sorgu önbellekten');
