@@ -408,12 +408,14 @@ test('arama denetleyicisi: yeni arama eskisini iptal eder; tükenen kaynak tekra
   assert.equal(calls.long, 3);
   assert.deepEqual(Object.keys(b2.state.sources).sort(), ['Long', 'Short']);
   assert.equal(typeof b2.state.sources.Long.ms, 'number');
-  assert.equal(b2.state.sources.Long.count, 1);
+  assert.equal(b2.state.sources.Long.count, 3, 'sayılar arama boyunca toplanır');
+  assert.equal(b2.state.sources.Short.count, 1);
 
   // Yenileme tükenmiş kaynakları yeniden dener; önbellekten gelir
   await b2.refresh();
   assert.equal(calls.short, 2, 'aynı sorgu önbellekten');
-  assert.equal(b2.state.sources.Short.cached, true);
+  assert.equal(b2.state.sources.Short.cached, true, 'yenilemede önbellekten geldiği görünür');
+  assert.equal(b2.state.sources.Short.count, 1, 'yenileme sayıları sıfırlar');
   await b2.reload();
   assert.equal(calls.short, 3, 'reload önbelleği boşaltır');
 });

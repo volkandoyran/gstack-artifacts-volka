@@ -31,20 +31,7 @@ struct PlayerScreen: View {
             VStack(alignment: .leading, spacing: 12) {
                 player
 
-                if sources.count > 1 {
-                    Menu {
-                        ForEach(sources) { s in
-                            Button { current = s } label: {
-                                if s.id == current.id { Label(name(s), systemImage: "checkmark") } else { Text(name(s)) }
-                            }
-                        }
-                    } label: {
-                        Label("Kaynak: \(name(current)) (\(sources.count) sitede var)", systemImage: "arrow.triangle.branch")
-                            .font(.subheadline)
-                    }
-                }
-
-                Text(current.title).font(.headline)
+                Text(current.title).font(.title3.bold()).padding(.top, 4)
                 HStack(spacing: 12) {
                     if current.views > 0 { Label(Fmt.compact(current.views), systemImage: "eye") }
                     if current.rating > 0 { Label("%" + String(Int(current.rating)), systemImage: "hand.thumbsup") }
@@ -52,6 +39,22 @@ struct PlayerScreen: View {
                     if let d = current.addedAt { Label(d.formatted(date: .abbreviated, time: .omitted), systemImage: "calendar") }
                 }
                 .font(.caption).foregroundStyle(.secondary)
+
+                if sources.count > 1 {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("KAYNAK · \(sources.count) SİTEDE VAR").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(sources) { s in
+                                    Button { current = s } label: { ChipLabel(text: name(s), on: s.id == current.id) }
+                                        .buttonStyle(.plain)
+                                        .accessibilityAddTraits(s.id == current.id ? .isSelected : [])
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, 4)
+                }
 
                 if !current.tags.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -66,15 +69,16 @@ struct PlayerScreen: View {
             }
             .padding()
         }
+        .background(Theme.background)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     FavoritesStore.shared.toggle(video)
                 } label: {
-                    Image(systemName: FavoritesStore.shared.isFavorite(video) ? "star.fill" : "star")
+                    Image(systemName: FavoritesStore.shared.isFavorite(video) ? "heart.fill" : "heart")
                 }
-                .accessibilityLabel("Favori")
+                .accessibilityLabel(FavoritesStore.shared.isFavorite(video) ? "Favorilerden çıkar" : "Favorilere ekle")
             }
         }
         .task(id: current.id) { await load() }
@@ -96,7 +100,8 @@ struct PlayerScreen: View {
             }
 
         case .ready(.streams(let variants, let headers)):
-            NativePlayerView(variants: variants, headers: headers)
+            NativePlayerView(variants: variants, headers: headers, video: video,
+                             resumeAt: RecentStore.shared.resumePosition(for: video))
                 .id(current.id)
 
         case .ready(.embed(let url, let referer)):
@@ -105,9 +110,10 @@ struct PlayerScreen: View {
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                     .id(current.id)
-                Label("Bu kaynak yalnızca gömülü oynatıcı veriyor: kaliteyi oynatıcıdaki ⚙︎ menüsünden seç. Site açılmaz; çıkış linkleri ve açılır pencereler engelli.",
-                      systemImage: "lock.shield")
-                    .font(.caption2).foregroundStyle(.secondary)
+                NoticeBox(systemImage: "lock.shield") {
+                    Text("Bu kaynak yalnızca gömülü oynatıcı veriyor: kaliteyi oynatıcıdaki ⚙︎ menüsünden seç. Site açılmaz; çıkış linkleri ve açılır pencereler engelli.")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -123,6 +129,9 @@ struct PlayerScreen: View {
             guard target.id == current.id else { return }
             state = .ready(source)
             WatchHistory.shared.markWatched(video)   // "İzlediklerimi gizle" için
+            // Geçmiş listesine ekle (doğrudan oynatmada konum, oynatıcı tarafından güncellenir)
+            let recent = RecentStore.shared
+            recent.save(video, position: Double(recent.resumePosition(for: video)), duration: Double(video.durationSec))
         } catch {
             guard target.id == current.id else { return }
             state = .failed(HTTP.describe(error))
@@ -135,10 +144,16 @@ struct NativePlayerView: View {
     /// "Otomatik" (yükseklik 0) ve/veya yüksekten düşüğe sabit kaliteler
     let variants: [StreamVariant]
     let headers: [String: String]
+    /// Konumu kaydedilen video (Geçmiş > kaldığın yerden devam et)
+    var video: Video?
+    /// Başlangıç konumu (saniye, 0 = baştan)
+    var resumeAt: Int = 0
 
     @AppStorage("preferredQuality") private var preferred = 0
     @State private var player = AVPlayer()
     @State private var current: StreamVariant?
+    @State private var timeObserver: Any?
+    @State private var resumedNote: Int?
 
     var body: some View {
         VideoPlayer(player: player)
@@ -161,8 +176,53 @@ struct NativePlayerView: View {
                     .padding(8)
                 }
             }
-            .onAppear { if current == nil, let v = initialVariant() { switchTo(v) } }
-            .onDisappear { player.pause() }
+            .overlay(alignment: .bottomLeading) {
+                if let at = resumedNote {
+                    Button {
+                        player.seek(to: .zero)
+                        resumedNote = nil
+                    } label: {
+                        Label("\(Fmt.clock(at))'dan devam · Baştan başla", systemImage: "gobackward")
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.ultraThinMaterial, in: Capsule())
+                    }
+                    .padding(10)
+                    .transition(.opacity)
+                }
+            }
+            .onAppear {
+                if current == nil, let v = initialVariant() { switchTo(v, startAt: resumeAt) }
+                startSavingProgress()
+            }
+            .onDisappear {
+                saveProgress()
+                if let timeObserver { player.removeTimeObserver(timeObserver) }
+                timeObserver = nil
+                player.pause()
+            }
+            .task(id: resumedNote) {
+                // "Baştan başla" düğmesi birkaç saniye sonra kaybolur.
+                guard resumedNote != nil else { return }
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                withAnimation { resumedNote = nil }
+            }
+    }
+
+    /// Konum her 5 saniyede ve ekran kapanırken kaydedilir.
+    private func startSavingProgress() {
+        guard video != nil, timeObserver == nil else { return }
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 5, preferredTimescale: 1), queue: .main) { _ in
+            MainActor.assumeIsolated { saveProgress() }
+        }
+    }
+
+    private func saveProgress() {
+        guard let video else { return }
+        let position = player.currentTime().seconds
+        guard position.isFinite, position > 0 else { return }
+        let duration = player.currentItem?.duration.seconds ?? .nan
+        RecentStore.shared.save(video, position: position, duration: duration.isFinite ? duration : Double(video.durationSec))
     }
 
     /// Ayarlar'daki varsayılan kaliteye en yakın (onu aşmayan) seçenek.
@@ -173,8 +233,9 @@ struct NativePlayerView: View {
         return fixed.first { $0.height <= preferred } ?? fixed.last ?? adaptive
     }
 
-    private func switchTo(_ v: StreamVariant) {
-        let position = player.currentTime()
+    private func switchTo(_ v: StreamVariant, startAt: Int = 0) {
+        let position = startAt > 0 ? CMTime(seconds: Double(startAt), preferredTimescale: 600) : player.currentTime()
+        if startAt > 0 { resumedNote = startAt }
         let options: [String: Any]? = headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers]
         let item = AVPlayerItem(asset: AVURLAsset(url: v.url, options: options))
         player.replaceCurrentItem(with: item)

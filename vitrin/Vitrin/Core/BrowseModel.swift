@@ -101,11 +101,11 @@ final class BrowseModel {
     /// Yapay zekânın son çevirisi hakkında kısa not
     private(set) var aiNote: String?
     private(set) var aiBusy = false
-    /// Kaynak adı -> son aramadaki durumu
+    /// Kaynak adı -> bu aramadaki durumu (tüm sayfalar boyunca)
     private(set) var sourceStats: [String: SourceStat] = [:]
 
     private var page = 1
-    private var canLoadMore = true
+    private(set) var canLoadMore = true
     private var seen = Set<String>()
     private var generation = 0
     private var dedupe = DuplicateFilter()
@@ -131,6 +131,7 @@ final class BrowseModel {
         videos = []
         seen = []
         failures = [:]
+        sourceStats = [:]
         alternates = [:]
         hiddenDuplicates = 0
         hiddenWatched = 0
@@ -197,12 +198,15 @@ final class BrowseModel {
         guard gen == generation, !Task.isCancelled else { return }   // bu arada yeni arama başlamış
 
         var errors: [String: String] = [:]
-        var stats: [String: SourceStat] = [:]
+        var stats = sourceStats
         var buckets: [[Video]] = []
         for (job, r) in zip(jobs, results) {
             let name = job.provider.displayName
             var s = stats[name] ?? SourceStat(ms: 0, count: 0, error: nil, cached: true, at: Date())
-            s.ms = max(s.ms, r.ms); s.count += r.videos.count; s.cached = s.cached && r.cached
+            s.at = Date()
+            // Sayılar arama boyunca toplanır; süre, ağdan gelen en yavaş yanıttır (önbellek süreyi değiştirmez).
+            if !r.cached { s.ms = max(s.ms, r.ms); s.cached = false }
+            s.count += r.videos.count
             if let e = r.error { s.error = e; errors[name] = e }
             stats[name] = s
             // Yeni hiçbir video getirmeyen (ya da hata veren) iş tükenmiş sayılır; yenilemede tekrar denenir.
@@ -211,7 +215,7 @@ final class BrowseModel {
             }
             buckets.append(r.videos)
         }
-        if !jobs.isEmpty { sourceStats.merge(stats) { _, new in new } }
+        sourceStats = stats
 
         // 1) aynı kimlik  2) güvenlik  3) izlenenler  4) yinelenenler  5) sıralama
         // Daha önce görülmemiş kimlikler. Hiç yenisi yoksa (site aynı sayfayı tekrar veriyorsa) liste bitmiştir.

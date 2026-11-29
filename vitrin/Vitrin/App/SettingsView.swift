@@ -69,6 +69,7 @@ struct SettingsView: View {
             Toggle("İzlediklerimi gizle", isOn: $hideWatched)
             Button("İzleme geçmişini temizle (\(watchedCount) video)", role: .destructive) {
                 WatchHistory.shared.clear()
+                RecentStore.shared.clear()
                 watchedCount = 0
             }
             .disabled(watchedCount == 0)

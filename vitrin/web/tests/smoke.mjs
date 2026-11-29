@@ -130,7 +130,12 @@ async function openApp(browser, base) {
   return { context, page, problems };
 }
 
-const shot = async (page, name) => { if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, name) }); } };
+// Ekrana yanlışlıkla nesne/boolean yazılmadığını denetler ("[object …]", "false").
+const noJunk = async (page, where) => {
+  const text = await page.textContent('#app');
+  assert.doesNotMatch(text, /\[object |\bfalse|\bundefined\b|\bnull\b|NaN/, `${where}: ekranda bozuk metin`);
+};
+const shot = async (page, name) => { await noJunk(page, name); if (shots) { await page.waitForTimeout(450); await mkdir(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, name) }); } };
 const titles = (page) => page.$$eval('#grid .card .title', (els) => els.map((e) => e.textContent));
 
 // ---------------------------------------------------------------- senaryolar
@@ -186,8 +191,8 @@ try {
   assert.ok(/pornhub\.com\/embed\/p1|eporner\.com\/embed\/e1/.test(frame.src), frame.src);
   assert.equal(frame.sandbox, 'allow-scripts allow-same-origin allow-presentation allow-forms', 'açılır pencere / üst sayfa izni olmamalı');
   assert.equal(frame.ref, 'origin');
-  assert.equal(await page.$$eval('#player select option', (o) => o.length), 2, 'iki kaynak seçilebilmeli');
-  await page.selectOption('#player select', '1');
+  assert.equal(await page.$$eval('#player .source-opt', (o) => o.length), 2, 'iki kaynak seçilebilmeli');
+  await page.click('#player .source-opt:not(.on)');
   await page.waitForFunction((old) => document.querySelector('#player iframe')?.src !== old, frame.src);
   await page.click('#player [aria-label="Favori"]');
   await shot(page, '3-oynatici.png');
@@ -210,14 +215,30 @@ try {
   // Favoriler ve izlenenleri gizleme
   await page.click('[aria-label="Favoriler"]');
   assert.equal((await titles(page)).length, 1);
-  await page.click('[aria-label="Favoriler"]');
+  await shot(page, '5-favoriler.png');
+  // Geçmiş: açılan videolar en son açılan başta
+  await page.click('[aria-label="Geçmiş"]');
+  const history = await titles(page);
+  assert.equal(history.length, 3, history.join(' | '));
+  assert.match(history[0], /Dağ evinde/);
+  await shot(page, '6-gecmis.png');
+  // Kaynak durumu: her kaynak süre ve sonuç sayısıyla
+  await page.click('[aria-label="Keşfet"]');
+  await page.click('.appbar .pill');
+  await page.waitForSelector('#health .health-row');
+  assert.equal(await page.$$eval('#health .health-row', (r) => r.length), 7);
+  assert.match(await page.textContent('#health'), /Pornhub\s*\d+ sonuç/);
+  await page.click('.appbar .pill');
+  // Son aramalar arama kutusuna odaklanınca görünür
+  await page.focus('input[name=q]');
+  assert.match(await page.textContent('.recent'), /ofis/);
   await page.click('[aria-label="Ayarlar"]');
   await page.waitForSelector('#settings h3');
   assert.match(await page.textContent('#settings'), /Durum: bağlı/);
   assert.match(await page.textContent('#settings'), /İzleme geçmişini temizle \(3 video\)/);
   await shot(page, '4-ayarlar.png');
   await page.click('#settings label:has-text("İzlediklerimi gizle") input');
-  await page.click('#settings [aria-label="Kapat"]');
+  await page.click('[aria-label="Keşfet"]');
   await page.waitForFunction(() => document.querySelectorAll("#grid .card").length === 5 && !document.querySelector('.loading'));
   assert.match(await page.textContent('#head'), /izlenmiş/);
 

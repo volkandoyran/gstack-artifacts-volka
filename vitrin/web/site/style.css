@@ -63,6 +63,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 0 var(--s4) calc(var(--tabbar
 .search input::-webkit-search-cancel-button { display: none; }
 .search input:focus { border-color: rgba(255, 59, 107, .6); background: var(--surface-2); }
 .search .clear-q { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 38px; height: 38px; border: 0; background: none; color: var(--text-3); display: grid; place-items: center; }
+.searchwrap .recent { display: none; }
+.searchwrap:focus-within .recent { display: flex; }
 .recent { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-top: var(--s2); }
 .recent small { color: var(--text-3); font-size: .78rem; margin-right: 2px; }
 
@@ -221,7 +223,10 @@ body.locked .tabbar { display: none; }
 .stack input:not([type=checkbox]) { height: 46px; padding: 0 var(--s3); border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); outline: none; }
 .stack input:focus { border-color: rgba(255, 59, 107, .6); }
 .err { color: var(--bad); font-size: .84rem; margin: 0; min-height: 1em; }
+.row-chips { display: flex; gap: var(--s2); flex-wrap: wrap; justify-content: inherit; }
+.frame.center .row-chips { justify-content: center; }
 .row-actions { display: flex; gap: var(--s2); flex-wrap: wrap; padding: var(--s3) var(--s4); }
+main > .row-actions, #settings > .row-actions { padding: var(--s5) 0; }
 
 /* ---------------------------------------------------------------- yaş kapısı ve kurulum */
 .gate { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center;

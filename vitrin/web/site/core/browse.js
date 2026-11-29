@@ -19,7 +19,7 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
     selected: new Set(), freeText: '', combine: 'all', sort: 'relevance',
     videos: [], failures: {}, loading: false, hiddenDuplicates: 0, hiddenWatched: 0,
     alternates: new Map(), skippedForRelay: [],
-    /** kaynak adı -> { ms, count, error, cached, at } (son yükleme) */
+    /** kaynak adı -> { ms, count, error, cached, at } (bu aramanın tüm sayfaları boyunca) */
     sources: {},
   };
   let page = 1, canLoadMore = true, seen = new Set(), generation = 0, emptyStreak = 0;
@@ -60,12 +60,15 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
     const results = await runJobs(jobs, { run: (job) => job.provider.search(job.query, scopedNet(signal)), cache, signal });
     if (gen !== generation) return;   // bu arada yeni arama başlamış (istekleri iptal edildi)
 
-    const errors = {}, sources = {};
+    const errors = {};
+    const sources = { ...state.sources };
     const buckets = results.map((r, i) => {
       const job = jobs[i];
       const name = job.provider.name;
-      const s = sources[name] || (sources[name] = { ms: 0, count: 0, error: null, cached: true, at: Date.now() });
-      s.ms = Math.max(s.ms, r.ms); s.count += r.videos.length; s.cached = s.cached && !!r.cached;
+      const s = sources[name] = { ...(sources[name] || { ms: 0, count: 0, error: null, cached: true }), at: Date.now() };
+      // Sayılar arama boyunca toplanır; süre, ağdan gelen en yavaş yanıttır (önbellek süreyi değiştirmez).
+      if (!r.cached) { s.ms = Math.max(s.ms, r.ms); s.cached = false; }
+      s.count += r.videos.length;
       if (r.error && !(r.error instanceof RelayNeededError)) {
         s.error = errors[name] = describeError(r.error);
       }
@@ -73,7 +76,7 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
       if (r.error || !r.videos.some((v) => !seen.has(v.id))) exhausted.add(jobKey(job));
       return r.videos;
     });
-    if (jobs.length) state.sources = { ...state.sources, ...sources };
+    state.sources = sources;
 
     // 1) aynı kimlik  2) güvenlik  3) izlenenler  4) yinelenenler  5) sıralama
     const fresh = interleave(buckets).filter((v) => !seen.has(v.id) && seen.add(v.id));
@@ -107,7 +110,7 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
       controller?.abort();
       controller = new AbortController();
       generation++; page = 1; seen = new Set(); canLoadMore = true; emptyStreak = 0; exhausted = new Set();
-      Object.assign(state, { videos: [], failures: {}, alternates: new Map(), hiddenDuplicates: 0, hiddenWatched: 0 });
+      Object.assign(state, { videos: [], failures: {}, alternates: new Map(), hiddenDuplicates: 0, hiddenWatched: 0, sources: {} });
       dedupe = new DuplicateFilter(store.settings.dedupeLevel);
       return load(generation);
     },
