@@ -8,6 +8,17 @@ export class RelayNeededError extends Error {
   constructor() { super('Bu kaynak için aracı gerekli'); this.name = 'RelayNeededError'; }
 }
 
+/** Site, aracının (Cloudflare Worker) isteğini engelleme sayfasıyla yanıtladı. */
+export class BlockedError extends Error {
+  constructor(host) { super(`${host} aracının isteğini engelliyor`); this.name = 'BlockedError'; this.host = host; }
+}
+
+/** Arama sonucu yerine gelen engel / yönlendirme sayfası mı? (ör. "Please visit …", JS ile yönlendirme) */
+export function looksBlocked(text) {
+  const t = String(text).slice(0, 4000);
+  return t.length < 4000 && (/please visit/i.test(t) || /location\W*\W*\[?["']?(rep|replace|href)/i.test(t) || /<title>\.?<\/title>/i.test(t));
+}
+
 export class HttpError extends Error {
   constructor(status, host) { super(`${host} hata döndürdü (HTTP ${status})`); this.name = 'HttpError'; this.status = status; }
 }
@@ -43,7 +54,12 @@ export function createNet({ relayBase = null, fetchImpl = (...a) => fetch(...a) 
     },
 
     async json(url, options) {
-      return JSON.parse(await net.text(url, options));
+      const text = await net.text(url, options);
+      try { return JSON.parse(text); } catch (e) {
+        // JSON yerine HTML geldiyse bu çoğunlukla sitenin engel sayfasıdır, biçim değişikliği değil.
+        if (/^\s*</.test(text)) throw new BlockedError(new URL(url).host);
+        throw e;
+      }
     },
 
     /** Görsel aracısının adresi (aracı yoksa null). */
@@ -74,6 +90,7 @@ export function describeError(e) {
     return e.status === 403 || e.status === 451 ? `${e.message}. VPN/DNS açık mı?` : e.message;
   }
   if (e?.name === 'AbortError') return 'İptal edildi.';
+  if (e instanceof BlockedError) return `${e.host}, aracının (Cloudflare) isteğini engelliyor; bu kaynak web sürümünde şu an kullanılamıyor. iOS uygulamasında telefondan doğrudan çalışır.`;
   if (e instanceof SyntaxError) return 'Site yanıt biçimini değiştirmiş; kaynak güncellenmeli.';
   if (e instanceof TypeError) return 'Bağlantı kurulamadı — site engelli olabilir. VPN/DNS açıkken tekrar dene.';
   return e?.message || String(e);

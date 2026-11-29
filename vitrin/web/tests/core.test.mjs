@@ -490,3 +490,18 @@ test('kaldığı yer, son izlenenler ve son aramalar (Swift RecentStore/SearchHi
   store.clearSearches();
   assert.deepEqual(store.searches, []);
 });
+
+test('site aracıyı engellerse anlaşılır hata (sessiz "0 sonuç" ya da "biçim değişmiş" değil)', async () => {
+  const { BlockedError, looksBlocked } = await import('../site/core/net.js');
+  const block = "<h1>Please visit <a href='https://www.xvideos.com'>https://www.xvideos.com</a></h1>";
+  const jsHop = '<!doctype html><html><head><meta charset="utf-8"><title>.</title><script>(function(){top["loc"+"ation"]["rep"+"lace"](u);})()</script>';
+  assert.ok(looksBlocked(block) && looksBlocked(jsHop));
+  assert.ok(!looksBlocked('<html>' + '<div id="video_1"></div>'.repeat(300) + '</html>'), 'gerçek sonuç sayfası engel sayılmaz');
+  const net = createNet({ relayBase: 'https://app.example/r', fetchImpl: async () => new Response(block, { headers: { 'Content-Type': 'text/html' } }) });
+  await assert.rejects(xvideos.search({ terms: ['a'], sort: 'relevance', page: 1 }, net), BlockedError);
+  await assert.rejects(pornhub.search({ terms: ['a'], sort: 'relevance', page: 1 }, net), BlockedError);
+  assert.match(describeError(new BlockedError('www.xvideos.com')), /engelliyor.*iOS uygulamasında/);
+  // Boş ama gerçek sonuç sayfası hata değildir
+  const emptyNet = createNet({ relayBase: 'https://app.example/r', fetchImpl: async () => new Response('<html>' + 'x'.repeat(5000) + '</html>') });
+  assert.deepEqual(await xvideos.search({ terms: ['a'], sort: 'relevance', page: 1 }, emptyNet), []);
+});

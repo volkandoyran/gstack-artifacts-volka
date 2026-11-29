@@ -99,10 +99,20 @@ Satır numaraları bu raporun yazıldığı commit'teki dosyalara göredir.
 | Swift çekirdek testleri (Linux, Docker swift:6.0) | **64 test, 0 hata** (9 canlı test atlandı: `VITRIN_LIVE=1` ister) |
 | iOS Xcode derlemesi (GitHub Actions, macOS) | Tasarım commit'inde **simülatör derlemesi başarılı**; simülatör çalıştırma + IPA sonucu Actions'ta |
 | Canlı kaynak denemesi (Actions) | **Başarılı** |
-| Yayındaki aracı denetimi (Actions, `vitrin-tani.yml`) | Bu commit ile çalışır; sonucu Actions özetinde |
+| Yayındaki aracı denetimi (Actions, `vitrin-tani.yml`) | Güvenlik denetimleri canlıda **geçti** (izinsiz alan, metadata, port, kimlik bilgisi, yabancı site: 403; CSP var). Türk siteleri zinciri **geçti** (oynatıcı 200, kaynak listesi, video 206). Pornhub/RedTube/Doeda/Doeda One aramaları **geçti**; XVideos/XNXX/Eporner site engeli (bkz. kalan sorunlar) |
+| iOS iş akışı (#14, macOS) | **Başarılı**: Xcode derlemesi, simülatör, imzasız IPA → 1.3 (14) yayında |
 
 ## 8. Kalan sorunlar (dürüst liste)
 
+- **Canlı denetimde bulunan ve değişikliklerimden önce de var olan sorun:** XVideos, XNXX, Eporner ve
+  zaman zaman Pornhub, Cloudflare Worker'lardan gelen istekleri engel sayfasıyla yanıtlıyor
+  ("Please visit …", JavaScript yönlendirmesi). Aynı adresler doğrudan istenince çalışıyor.
+  Eski aracı geçici bir Worker olarak yüklenip A/B denendi: aynı engel sayfası geliyor; yani bu bir
+  gerileme değil (geçici Worker silindi). Etkisi: **yalnızca web sürümünde** XVideos/XNXX araması
+  (iOS uygulaması siteleri telefondan doğrudan okur; web'de Eporner da tarayıcıdan doğrudan okunur).
+  Uygulama artık bu durumda sessizce "0 sonuç" ya da yanıltıcı "biçim değişmiş" yerine anlaşılır bir
+  hata gösteriyor. Kalıcı çözüm (Worker dışı bir aracı ya da tarayıcının doğrudan okuması) sitelerin
+  CORS ve engel kurallarına bağlı; bu görevde yapılmadı.
 - **iOS bellek sınırı tam değil:** `HTTP.data` yanıt boyutunu indirme bittikten sonra denetliyor. İndirme sırasında kesmek için URLSession delegesi gerekir (Linux testleriyle uyumsuz).
 - **DNS rebinding:** İzinli bir alan adı özel bir IP'ye çözülürse Worker bunu kendisi denetleyemez. Cloudflare Workers özel ağlara zaten erişemediği için pratikte risk düşük.
 - **Görsel aracısı kötüye kullanımı:** Origin göndermeyen istemciler (curl) `/r` ve `/img`'yi izinli siteler için kullanabilir. İzin listesi bunu yalnızca o sitelerle sınırlıyor; hız sınırı yok (Cloudflare panelinden eklenebilir).

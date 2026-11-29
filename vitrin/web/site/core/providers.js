@@ -2,6 +2,7 @@
 // q = { terms: [..], sort, page }  (page 1'den başlar)
 // playback -> { embed: url } (korumalı çerçevede açılır) ya da { video: url } (doğrudan <video>)
 import { htmlDecode, stripTags, secondsFromClock, secondsFromLoose, countFromCompact, parseUTC } from './text.js';
+import { BlockedError, looksBlocked } from './net.js';
 
 function video(v) {
   return {
@@ -181,7 +182,10 @@ function xProvider(site) {
     async search(q, net) {
       const url = site.searchURL(q.terms.join(' '), q.page, q.sort);
       if (!url) return [];
-      return parseXSearch(await net.text(url, { relay: true }), site);
+      const html = await net.text(url, { relay: true });
+      const found = parseXSearch(html, site);
+      if (!found.length && looksBlocked(html)) throw new BlockedError(site.host);
+      return found;
     },
     // Video sayfası aracıdan okunur, akış adresi çıkarılır; video telefonun kendi
     // bağlantısından doğrudan oynatılır. Olmazsa sitenin gömülü oynatıcısına düşülür.
