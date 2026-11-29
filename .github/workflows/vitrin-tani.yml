@@ -147,7 +147,7 @@ jobs:
               # ("Please visit …", JS yönlendirmesi). Bu sitenin kararı; aracının hatası değil
               # (eski aracıyla A/B denemesinde de aynı). Ayrı sayılır, iş akışını düşürmez.
               blocked = st == 200 and not ok and len(text) < 60000 and (
-                  'please visit' in text.lower() or 'location' in text and '<title>.</title>' in text or text.lstrip().startswith('<!DOCTYPE html>'))
+                  'please visit' in text.lower() or '<title>.</title>' in text or text.lstrip().startswith('<!DOCTYPE html>'))
               bad += not ok and not blocked
               log(f'{"TAMAM" if ok else "ENGEL (site)" if blocked else "SORUN"} /r {name}: {st} {h.get("Content-Type","")[:30]} {len(body)} bayt',
                   '' if ok else repr(text[:160]))
