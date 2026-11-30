@@ -39,6 +39,9 @@ jobs:
           npx playwright install --with-deps chromium
           node tests/smoke.mjs "$GITHUB_WORKSPACE/ekranlar"
 
+      - name: Görsel denetim (6 ekran boyutu; taşma, dokunma alanı, bozuk metin)
+        run: node tests/gorsel.mjs "$GITHUB_WORKSPACE/ekranlar/boyutlar" --sıkı
+
       - name: Çıktıları yükle
         if: always()
         uses: actions/upload-artifact@v5
