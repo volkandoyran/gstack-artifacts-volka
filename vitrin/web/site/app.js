@@ -176,7 +176,7 @@ function card(v) {
   const favBtn = h('button', { class: 'fav-toggle', type: 'button', 'data-id': v.id, 'aria-pressed': fav ? 'true' : 'false',
     'aria-label': fav ? 'Favorilerden çıkar' : 'Favorilere ekle', onclick: (e) => toggleFavorite(v, e.currentTarget) },
   h('span', {}, icon('heart', fav ? 'fill' : '')));
-  return h('article', { class: 'card' },
+  return h('article', { class: 'card', 'data-id': v.id },
     h('button', { class: 'card-open', type: 'button', onclick: (e) => openPlayer(v, e.currentTarget) },
       h('span', { class: 'thumb' },
         v.thumbnail ? thumbImage(v.thumbnail) : h('span', { class: 'ph' }, icon('film')),
@@ -252,11 +252,46 @@ addEventListener('scroll', () => $('top')?.classList.toggle('scrolled', scrollY 
 
 let rendered = { view: null, ids: [] };   // ızgarada şu an duran kartlar (yenileri sona eklenir, liste baştan kurulmaz)
 
-function runSearch(text) { S.freeText = text; store.addSearch(text); browser.refresh(); }
+function runSearch(text) {
+  const input = searchEl?.querySelector('input[name=q]');
+  if (input && input.value !== text) input.value = text;
+  S.freeText = text; store.addSearch(text); browser.refresh();
+}
+
+// Arama kutusu bir kez kurulur ve sayfa yeniden çizilirken yerinde kalır: sonuçlar akarken
+// telefonda klavye kapanmaz, yazılan harf ya da otomatik düzeltme kesilmez.
+let searchEl = null, searchesKey = null;
+function searchBox() {
+  if (!searchEl) {
+    searchEl = h('div', { class: 'searchwrap' },
+      h('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); e.target.q.blur(); runSearch(e.target.q.value); } },
+        icon('search'),
+        h('input', { name: 'q', type: 'search', value: S.freeText, placeholder: 'Ara — Türkçe ya da İngilizce', 'aria-label': 'Video ara',
+          autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search',
+          onfocus: (e) => searchEl.classList.add('open'),
+          onblur: () => setTimeout(() => searchEl.classList.remove('open'), 250) }),
+        h('button', { class: 'icon-btn clear-q', type: 'button', 'aria-label': 'Aramayı temizle',
+          onclick: (e) => { const q = e.currentTarget.form.q; q.value = ''; runSearch(''); q.focus(); } }, icon('x'))),
+      h('div', { class: 'recent' }));
+    searchesKey = null;
+  }
+  const searches = store.searches;
+  const key = JSON.stringify(searches);
+  if (key !== searchesKey) {
+    searchesKey = key;
+    const recent = searchEl.querySelector('.recent');
+    recent.hidden = !searches.length;
+    recent.replaceChildren(...nodes([h('span', { class: 'label' }, 'Son aramalar'),
+      searches.map((t) => h('button', { class: 'chip', type: 'button',
+        // Dokunuş, arama kutusu odağını kaybetmeden önce yakalanır.
+        onpointerdown: (e) => e.preventDefault(), onclick: () => runSearch(t) }, t)),
+      h('button', { class: 'chip ghost', type: 'button', onpointerdown: (e) => e.preventDefault(),
+        onclick: () => { store.clearSearches(); searchBox(); } }, 'Temizle')]));
+  }
+  return searchEl;
+}
 
 function browseHead() {
-  const draft = $('main')?.querySelector('input[name=q]')?.value ?? S.freeText;
-  const searches = store.searches;
   const hidden = [];
   if (S.hiddenDuplicates) hidden.push(`${S.hiddenDuplicates} yinelenen`);
   if (S.hiddenWatched) hidden.push(`${S.hiddenWatched} izlenmiş`);
@@ -265,22 +300,6 @@ function browseHead() {
   const n = S.selected.size;
 
   return h('div', { id: 'head' },
-    h('div', { class: 'searchwrap' },
-      h('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); e.target.q.blur(); runSearch(e.target.q.value); } },
-        icon('search'),
-        h('input', { name: 'q', type: 'search', value: draft, placeholder: 'Ara — Türkçe ya da İngilizce', 'aria-label': 'Video ara',
-          autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search',
-          onfocus: (e) => e.target.closest('.searchwrap')?.classList.add('open'),
-          onblur: (e) => { const w = e.target.closest('.searchwrap'); setTimeout(() => w?.classList.remove('open'), 250); } }),
-        (draft || S.freeText) && h('button', { class: 'icon-btn clear-q', type: 'button', 'aria-label': 'Aramayı temizle',
-          onclick: (e) => { e.currentTarget.form.q.value = ''; runSearch(''); } }, icon('x'))),
-      searches.length > 0 && h('div', { class: 'recent' }, h('span', { class: 'label' }, 'Son aramalar'),
-        searches.map((t) => h('button', { class: 'chip', type: 'button',
-          // Dokunuş, arama kutusu odağını kaybetmeden önce yakalanır.
-          onpointerdown: (e) => e.preventDefault(), onclick: () => runSearch(t) }, t)),
-        h('button', { class: 'chip ghost', type: 'button', onpointerdown: (e) => e.preventDefault(),
-          onclick: () => { store.clearSearches(); renderMain(); } }, 'Temizle'))),
-
     installBanner(),
 
     h('div', { class: 'filterbar' },
@@ -328,13 +347,13 @@ function browseFoot() {
   return h('div', { id: 'foot' }, body, h('div', { id: 'sentinel' }));
 }
 
-function renderGrid(root, head, list, foot, featured = false) {
+function renderGrid(root, head, list, foot, featured = false, pre = null) {
   let grid = $('grid');
   const ids = list.map((v) => v.id);
   const continues = grid && rendered.view === ui.view && rendered.ids.length <= ids.length && rendered.ids.every((id, i) => id === ids[i]);
   if (!grid || rendered.view !== ui.view) {
     grid = h('div', { id: 'grid', class: 'grid' });
-    root.replaceChildren(h('div', { class: 'wrap' }, head, grid, foot));
+    root.replaceChildren(h('div', { class: 'wrap' }, pre, head, grid, foot));
   } else { $('head').replaceWith(head); $('foot').replaceWith(foot); }
   grid.classList.toggle('featured', featured && list.length >= 3);
   if (continues) grid.append(...list.slice(rendered.ids.length).map(card));
@@ -343,19 +362,11 @@ function renderGrid(root, head, list, foot, featured = false) {
 }
 
 function renderBrowse(root) {
-  // Yeniden çizimde yazılmakta olan aramayı, odağı, imleci ve kategori şeridinin kaydırmasını koru.
-  const oldInput = root.querySelector('input[name=q]');
-  const hadFocus = oldInput && document.activeElement === oldInput;
-  const caret = hadFocus ? [oldInput.selectionStart, oldInput.selectionEnd] : null;
+  // Yeniden çizimde kategori şeridinin kaydırması korunur (arama kutusu zaten yerinde kalır).
   const chipScroll = root.querySelector('.chips')?.scrollLeft || 0;
-  renderGrid(root, browseHead(), S.videos, browseFoot(), true);
+  renderGrid(root, browseHead(), S.videos, browseFoot(), true, searchBox());
   const chips = root.querySelector('.chips');
   if (chips) chips.scrollLeft = chipScroll;
-  if (hadFocus) {
-    const input = root.querySelector('input[name=q]');
-    input?.focus({ preventScroll: true });
-    try { input?.setSelectionRange(...caret); } catch { /* bazı türlerde desteklenmez */ }
-  }
   scrollWatcher.disconnect();          // eski (DOM'dan çıkmış) gözcü bırakılır
   scrollWatcher.observe($('sentinel'));
 }
@@ -606,10 +617,26 @@ function renderSheet() {
     footer = [h('button', { class: 'btn', type: 'button', onclick: () => browser.reload() }, icon('refresh'), 'Hepsini yeniden dene')];
   }
 
+  // Aynı panel zaten açıksa yalnızca içerik değişir: açılış animasyonu tekrar oynamaz,
+  // kaydırma konumu ve odaklanmış düğme korunur (kategori seçerken panel zıplamaz).
+  const existing = host.querySelector('.panel');
+  if (existing && existing.dataset.kind === sh.kind) {
+    const bodyEl = existing.querySelector('.panel-body');
+    const scroll = bodyEl.scrollTop;
+    const focusIndex = [...existing.querySelectorAll('button')].indexOf(document.activeElement);
+    existing.querySelector('#sheet-title').textContent = title;
+    bodyEl.replaceChildren(...nodes(body));
+    const oldFoot = existing.querySelector('.panel-foot');
+    const newFoot = footer ? h('div', { class: 'panel-foot' }, footer) : null;
+    if (oldFoot && newFoot) oldFoot.replaceWith(newFoot); else if (oldFoot) oldFoot.remove(); else if (newFoot) existing.append(newFoot);
+    bodyEl.scrollTop = scroll;
+    if (focusIndex >= 0) existing.querySelectorAll('button')[focusIndex]?.focus({ preventScroll: true });
+    return;
+  }
   host.hidden = false;
   host.replaceChildren(
     h('div', { class: 'scrim', onclick: closeSheet }),
-    h('div', { class: 'panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' },
+    h('div', { class: 'panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title', 'data-kind': sh.kind },
       h('div', { class: 'panel-grab', 'aria-hidden': 'true' }),
       h('div', { class: 'panel-head' }, h('h2', { id: 'sheet-title' }, title),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Paneli kapat', onclick: closeSheet }, icon('x'))),
@@ -821,14 +848,19 @@ function renderPlayer() {
 }
 
 function closePlayer() {
-  saveProgressOf(ui.player);
+  const p = ui.player;
+  saveProgressOf(p);
   ui.player = null;
   renderPlayer();
   syncInert();
-  redrawGrid();
-  // Odağı videoyu açan karta geri ver (yeniden çizildiyse aynı kimlikli karta).
-  const id = playerOpener?.closest('.card')?.querySelector('.fav-toggle')?.dataset.id;
-  const target = id && [...document.querySelectorAll('.fav-toggle[data-id]')].find((b) => b.dataset.id === id)?.closest('.card')?.querySelector('.card-open');
+  // Keşfet'te yalnızca açılan videonun kartı (ilerleme, favori) güncellenir; diğer kapaklar
+  // yeniden yüklenmez. Favoriler ve Geçmiş'te liste değişmiş olabileceği için baştan kurulur.
+  if (ui.view === 'browse' && p) {
+    for (const el of document.querySelectorAll('.card[data-id]')) if (el.dataset.id === p.video.id) el.replaceWith(card(p.video));
+    renderTop();
+  } else redrawGrid();
+  // Odağı videoyu açan karta geri ver.
+  const target = p && [...document.querySelectorAll('.card[data-id]')].find((el) => el.dataset.id === p.video.id)?.querySelector('.card-open');
   target?.focus({ preventScroll: true });
   playerOpener = null;
 }

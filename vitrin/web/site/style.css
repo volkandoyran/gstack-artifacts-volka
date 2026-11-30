@@ -99,11 +99,16 @@ main { padding-bottom: calc(var(--safe-bottom) + var(--s8)); min-height: 100vh; 
 .search input::-webkit-search-cancel-button { display: none; }
 .search input:focus { border-color: var(--accent-line); background: var(--surface); }
 .search .clear-q { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
+.search input:placeholder-shown ~ .clear-q { display: none; }
 .recent { display: none; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-top: var(--s3); max-width: 760px; }
 .searchwrap:focus-within .recent, .searchwrap.open .recent { display: flex; }
 .recent .label { color: var(--text-3); font-size: var(--fs-sm); margin-right: var(--s1); }
 
-.filterbar { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s4); }
+/* Keşfet'in baş kısmı düzende şeffaf: yapışkan kategori şeridi tüm liste boyunca üstte kalabilsin */
+.wrap > #head:not(.page-head) { display: contents; }
+.filterbar { display: flex; align-items: center; gap: var(--s2); margin: var(--s3) calc(-1 * var(--gutter)) 0; padding: var(--s2) var(--gutter);
+  position: sticky; top: calc(60px + var(--safe-top)); z-index: 5; background: rgba(16, 18, 22, .92);
+  backdrop-filter: saturate(1.3) blur(12px); -webkit-backdrop-filter: saturate(1.3) blur(12px); }
 .chips { display: flex; gap: var(--s2); overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 2px; margin: -2px;
   -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); }
 .chips::-webkit-scrollbar { display: none; }
@@ -142,6 +147,7 @@ main { padding-bottom: calc(var(--safe-bottom) + var(--s8)); min-height: 100vh; 
 .card { position: relative; min-width: 0; display: flex; flex-direction: column; animation: rise .35s var(--ease) both; }
 .card-open { flex: 1; display: flex; flex-direction: column; gap: var(--s2); width: 100%; padding: 0; border: 0; background: none; text-align: left; color: inherit; border-radius: var(--r-md); }
 .thumb { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: var(--r-md); overflow: hidden; background: var(--surface); isolation: isolate; }
+.thumb::before { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .05); pointer-events: none; z-index: 2; }
 .thumb::after { content: ""; position: absolute; inset: 55% 0 0; background: linear-gradient(transparent, rgba(0, 0, 0, .55)); pointer-events: none; z-index: 1; }
 .thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transform: scale(1.001); transition: opacity .35s, transform .4s var(--ease); }
 .thumb img.ready { opacity: 1; }

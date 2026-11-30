@@ -52,8 +52,21 @@ try {
   seen.length = 0;
   await page.click('.chip:has-text("Sarışın")');
   await page.waitForFunction(() => !document.querySelector('.loading'));
+  // Arama kutusu sonuçlar gelirken yeniden oluşturulmamalı (telefonda klavye kapanır)
+  await page.evaluate(() => { window.__q = document.querySelector('input[name=q]'); });
   await page.fill('input[name=q]', 'ofis');
   await page.press('input[name=q]', 'Enter');
+  await page.waitForFunction(() => !document.querySelector('.loading'));
+  assert.ok(await page.evaluate(() => document.querySelector('input[name=q]') === window.__q), 'arama kutusu yerinde kalmalı');
+  // Filtre panelinde kategori seçmek paneli baştan kurmamalı (animasyon/kaydırma zıplaması)
+  await page.click('[aria-label^="Filtreler"]');
+  await page.waitForSelector('#sheet .panel');
+  await page.evaluate(() => { window.__panel = document.querySelector('#sheet .panel'); });
+  await page.click('#sheet .panel-body .chip:has-text("Esmer")');
+  assert.ok(await page.evaluate(() => document.querySelector('#sheet .panel') === window.__panel), 'panel yerinde kalmalı');
+  assert.equal(await page.getAttribute('#sheet .panel-body .chip:has-text("Esmer")', 'aria-pressed'), 'true');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#sheet .panel', { state: 'detached' });
   await page.waitForFunction(() => !document.querySelector('.loading'));
   const sent = seen.map(decodeURIComponent).join('\n');
   assert.match(sent, /pornhub\.com\/webmasters\/search\?search=blonde\+office/, sent);
@@ -77,7 +90,9 @@ try {
   await page.click('#player [aria-label="Favori"]');
   assert.ok(await page.evaluate(() => document.querySelector('#player iframe') === window.__frame), 'favori eklemek oynatıcıyı baştan başlatmamalı');
   await shot(page, '3-oynatici.png');
+  await page.evaluate(() => { window.__imgs = [...document.querySelectorAll('#grid img')]; });
   await page.click('#player [data-close]');
+  assert.ok(await page.evaluate(() => window.__imgs.filter((img) => img.isConnected).length >= window.__imgs.length - 1), 'oynatıcı kapanınca diğer kapaklar yeniden yüklenmemeli');
 
   // Türk sitesi: sayfa aracıdan okunur, yalnızca oynatıcı çerçevesi açılır
   await page.click('#grid .card:has-text("Komşuyla")');
