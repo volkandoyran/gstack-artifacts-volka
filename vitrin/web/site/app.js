@@ -1,5 +1,6 @@
 // Vitrin web sürümü — arayüz. Sitelerden gelen metinler yalnızca textContent ile yazılır (HTML olarak değil).
-// Ekranlar iOS sürümüyle aynı: Keşfet, Favoriler, Geçmiş, Ayarlar + oynatıcı.
+// Ekranlar: Keşfet (ana sayfa), Favoriler, Geçmiş, Ayarlar, oynatıcı ve alt paneller (filtre, sıralama,
+// kaynak durumu). Görsel dil style.css'teki tasarım sisteminden gelir.
 import { CATEGORIES, SORTS } from './core/catalog.js';
 import { DEDUPE_LEVELS } from './core/dedupe.js';
 import { createNet, describeError } from './core/net.js';
@@ -11,9 +12,12 @@ import { clock, compact } from './core/text.js';
 const store = createStore(localStorage);
 const net = createNet();
 const getProviders = () => builtInProviders().concat(store.settings.customSites.map(wordpress));
-const browser = createBrowser({ net, store, getProviders, onChange: () => { if (ui.view === 'browse') renderMain(); } });
+const browser = createBrowser({ net, store, getProviders, onChange: () => {
+  if (ui.view === 'browse') renderMain();
+  if (ui.sheet?.kind === 'health') renderSheet();
+} });
 const S = browser.state;
-const ui = { view: 'browse', player: null, relayStatus: 'aranıyor…', showHealth: false };
+const ui = { view: 'browse', player: null, sheet: null, relayStatus: 'aranıyor…' };
 
 // ---------------------------------------------------------------- küçük DOM yardımcıları
 
@@ -41,14 +45,14 @@ const providerName = (id) => getProviders().find((p) => p.id === id)?.name || id
 const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
-  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   play: '<path d="M8 5.5v13l11-6.5z"/>',
   sort: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
-  down: '<path d="m6 9 6 6 6-6"/>',
+  sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   thumb: '<path d="M7 10v11M15 5.9 14 10h5.8a2 2 0 0 1 2 2.3l-1.4 7A2 2 0 0 1 18.4 21H7V10l4-8a3 3 0 0 1 3 3.9z"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
@@ -57,12 +61,26 @@ const ICONS = {
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
   film: '<rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 8h5M2 16h5M17 8h5M17 16h5"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/>',
 };
 function icon(name, extra = '') {
   const span = document.createElement('span');
   const fill = name === 'play' ? ' fill' : '';
   span.innerHTML = `<svg class="i${fill} ${extra}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
   return span.firstChild;
+}
+
+// ---------------------------------------------------------------- bildirimler (toast)
+
+function toast(message, { action = null, onAction = null, kind = 'ok', ms = 3600 } = {}) {
+  const host = $('toasts');
+  if (!host) return;
+  const el = h('div', { class: `toast ${kind}`, role: 'status' }, icon(kind === 'ok' ? 'check' : 'alert'), h('span', {}, message),
+    action && h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { onAction?.(); dismiss(); } }, action));
+  const dismiss = () => { el.classList.add('out'); setTimeout(() => el.remove(), 200); };
+  host.replaceChildren(el);   // aynı anda tek bildirim: üst üste yığılmaz
+  setTimeout(dismiss, ms);
 }
 
 // ---------------------------------------------------------------- aracı (relay) bulma
@@ -86,26 +104,25 @@ async function detectRelay() {
 
 // ---------------------------------------------------------------- ortak parçalar
 
-/** Safari'de (ana ekrandan değil) açıldıysa kurulum profilini öner. */
-function installBanner() {
-  const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-  if (standalone || sessionStorage.getItem('vitrin.kurulumGizle')) return null;
-  return h('div', { class: 'install' },
-    h('div', { class: 'grow' },
-      h('strong', {}, 'Ana ekrana kur'),
-      h('small', {}, 'Profili indir → Ayarlar › Profil İndirildi › Yükle. Uygulama tam ekran açılır.')),
-    h('a', { class: 'btn primary small', href: 'vitrin.mobileconfig' }, 'Kur'),
-    h('button', { class: 'icon', type: 'button', 'aria-label': 'Gizle',
-      onclick: () => { sessionStorage.setItem('vitrin.kurulumGizle', '1'); renderMain(); } }, icon('x')));
-}
-
-function chip(label, on, onclick, extraClass = '') {
-  return h('button', { class: `chip ${on ? 'on' : ''} ${extraClass}`, type: 'button', 'aria-pressed': on ? 'true' : 'false', onclick }, label);
+function chip(label, on, onclick, extraClass = '', attrs = {}) {
+  return h('button', { class: `chip ${on ? 'on' : ''} ${extraClass}`, type: 'button', 'aria-pressed': on ? 'true' : 'false', onclick, ...attrs },
+    on && icon('check'), label);
 }
 
 function emptyState(art, title, text, ...actions) {
   return h('div', { class: 'empty' }, h('div', { class: 'art' }, icon(art)), h('h2', {}, title), h('p', {}, text),
     actions.length ? h('div', { class: 'actions' }, actions) : null);
+}
+
+/** Safari'de (ana ekrandan değil) açıldıysa kurulum profilini öner — sade, tek satır. */
+function installBanner() {
+  const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  if (standalone || sessionStorage.getItem('vitrin.kurulumGizle')) return null;
+  return h('div', { class: 'install' },
+    h('span', { class: 'grow' }, h('strong', {}, 'Ana ekrana ekle'), h('span', { class: 'more' }, ' — profil ile tam ekran uygulama olarak açılır.')),
+    h('a', { class: 'btn sm', href: 'vitrin.mobileconfig' }, 'Kur'),
+    h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Gizle',
+      onclick: () => { sessionStorage.setItem('vitrin.kurulumGizle', '1'); renderMain(); } }, icon('x')));
 }
 
 /** Video kapağı: önce doğrudan yüklenir; görsel sunucusu erişilemezse aracı üzerinden yeniden denenir. */
@@ -120,121 +137,178 @@ function thumbImage(url) {
   return img;
 }
 
+/** Favori ekle/çıkar: düğme durumunu günceller, kısa animasyon ve geri alınabilir bildirim gösterir. */
+function toggleFavorite(v, button) {
+  const added = store.toggleFavorite(v);
+  if (button) {
+    button.setAttribute('aria-pressed', added ? 'true' : 'false');
+    button.setAttribute('aria-label', added ? 'Favorilerden çıkar' : 'Favorilere ekle');
+    button.querySelector('svg')?.classList.toggle('fill', added);
+    button.classList.remove('pop'); void button.offsetWidth; button.classList.add('pop');
+  }
+  toast(added ? 'Favorilere eklendi' : 'Favorilerden çıkarıldı', { action: 'Geri al', onAction: () => {
+    store.toggleFavorite(v);
+    if (ui.view === 'favorites') redrawGrid(); else refreshFavoriteButtons();
+  } });
+  if (ui.view === 'favorites' && !added) redrawGrid();
+  renderTop();
+  return added;
+}
+
+function refreshFavoriteButtons() {
+  for (const btn of document.querySelectorAll('.fav-toggle[data-id]')) {
+    const fav = store.favorites.some((f) => f.id === btn.dataset.id);
+    btn.setAttribute('aria-pressed', fav ? 'true' : 'false');
+    btn.setAttribute('aria-label', fav ? 'Favorilerden çıkar' : 'Favorilere ekle');
+    btn.querySelector('svg')?.classList.toggle('fill', fav);
+  }
+  renderTop();
+}
+
 function card(v) {
   const extra = S.alternates.get(v.id)?.length || 0;
   const progress = store.progress(v);
+  const fav = store.isFavorite(v);
   const meta = [];
   if (v.views > 0) meta.push(`${compact(v.views)} izlenme`);
   if (v.rating > 0) meta.push(`%${Math.round(v.rating)}`);
-  return h('button', { class: 'card', type: 'button', onclick: () => openPlayer(v) },
-    h('span', { class: 'thumb' },
-      v.thumbnail ? thumbImage(v.thumbnail) : h('span', { class: 'ph' }, icon('film')),
-      h('span', { class: 'badge tl' }, h('span', { class: 'sdot' }), providerName(v.providerID) + (extra ? ` +${extra}` : '')),
-      v.maxHeight && h('span', { class: `badge tr ${v.maxHeight >= 720 ? 'hd' : ''}` }, `${v.maxHeight}p`),
-      v.durationSec > 0 && h('span', { class: 'badge br' }, clock(v.durationSec)),
-      store.isFavorite(v) && h('span', { class: 'badge bl fav', 'aria-label': 'Favori' }, icon('heart', 'fill')),
-      progress > 0.01 && h('span', { class: 'progress' }, h('span', { style: `width:${Math.round(progress * 100)}%` }))),
-    h('span', { class: 'title' }, v.title),
-    meta.length ? h('span', { class: 'meta' }, meta.join(' · ')) : null);
+  if (progress > 0.01) meta.push(progress > 0.97 ? 'İzlendi' : `%${Math.round(progress * 100)} izlendi`);
+  const favBtn = h('button', { class: 'fav-toggle', type: 'button', 'data-id': v.id, 'aria-pressed': fav ? 'true' : 'false',
+    'aria-label': fav ? 'Favorilerden çıkar' : 'Favorilere ekle', onclick: (e) => toggleFavorite(v, e.currentTarget) },
+  h('span', {}, icon('heart', fav ? 'fill' : '')));
+  return h('article', { class: 'card' },
+    h('button', { class: 'card-open', type: 'button', onclick: (e) => openPlayer(v, e.currentTarget) },
+      h('span', { class: 'thumb' },
+        v.thumbnail ? thumbImage(v.thumbnail) : h('span', { class: 'ph' }, icon('film')),
+        h('span', { class: 'badge tl' }, providerName(v.providerID) + (extra ? ` +${extra}` : '')),
+        v.maxHeight && h('span', { class: `badge bl ${v.maxHeight >= 720 ? 'hd' : ''}` }, `${v.maxHeight}p`),
+        v.durationSec > 0 && h('span', { class: 'badge br' }, clock(v.durationSec)),
+        progress > 0.01 && h('span', { class: 'progress', 'aria-hidden': 'true' }, h('span', { style: `width:${Math.round(progress * 100)}%` }))),
+      h('span', { class: 'title' }, v.title),
+      meta.length ? h('span', { class: 'meta' }, meta.join(' · ')) : null),
+    favBtn);
 }
 
-function skeletons(n = 6) {
-  return h('div', { class: 'grid loading', 'aria-label': 'Yükleniyor', role: 'status' },
-    Array.from({ length: n }, () => h('div', { class: 'skeleton' }, h('div', { class: 'thumb' }), h('div', { class: 'line' }), h('div', { class: 'line short' }))));
+function skeletons(n = 8) {
+  return h('div', { class: 'grid loading', role: 'status', 'aria-label': 'Yükleniyor' },
+    Array.from({ length: n }, () => h('div', { class: 'skeleton', 'aria-hidden': 'true' }, h('div', { class: 'thumb' }), h('div', { class: 'line' }), h('div', { class: 'line short' }))));
 }
 
 // ---------------------------------------------------------------- kaynak durumu
 
-/** Her kaynak için son aramadaki durum: { name, state: ok|warn|bad|off, detail, ms } */
+/** Her kaynak için son aramadaki durum: { name, id, state: ok|warn|bad|off|wait, label, detail } */
 function sourceHealth() {
   const disabled = store.settings.disabled;
   return getProviders().map((p) => {
     const s = S.sources[p.name];
-    if (disabled.includes(p.id)) return { name: p.name, state: 'off', detail: 'Kapalı' };
-    if (p.relayForSearch && !net.hasRelay) return { name: p.name, state: 'off', detail: 'Aracı gerekli' };
-    if (S.pending.includes(p.name)) return { name: p.name, state: 'wait', detail: 'Aranıyor…' };
-    if (!s) return { name: p.name, state: 'off', detail: S.loading ? 'Sırada' : 'Henüz aranmadı' };
-    if (s.error) return { name: p.name, state: 'bad', detail: s.error };
-    const detail = s.cached ? `${s.count} sonuç · önbellekten` : `${s.count} sonuç · ${(s.ms / 1000).toFixed(1).replace('.', ',')} sn`;
-    return { name: p.name, state: !s.cached && s.ms > 4000 ? 'warn' : 'ok', detail: s.ms > 4000 && !s.cached ? detail + ' · yavaş' : detail };
+    const base = { id: p.id, name: p.name };
+    if (disabled.includes(p.id)) return { ...base, state: 'off', label: 'Kapalı', detail: 'Ayarlar\'dan kapatıldı' };
+    if (p.relayForSearch && !net.hasRelay) return { ...base, state: 'off', label: 'Kapalı', detail: 'Aracı gerekli' };
+    if (S.pending.includes(p.name)) return { ...base, state: 'wait', label: 'Aranıyor', detail: 'Aranıyor…' };
+    if (!s) return { ...base, state: 'off', label: 'Beklemede', detail: S.loading ? 'Sırada' : 'Henüz aranmadı' };
+    if (s.error) return { ...base, state: 'bad', label: 'Sorun', detail: s.error };
+    const sec = (s.ms / 1000).toFixed(1).replace('.', ',');
+    const detail = s.cached ? `${s.count} sonuç · önbellekten` : `${s.count} sonuç · ${sec} sn${s.ms > 4000 ? ' · yavaş' : ''}`;
+    return { ...base, state: !s.cached && s.ms > 4000 ? 'warn' : 'ok', label: s.ms > 4000 && !s.cached ? 'Yavaş' : 'Çalışıyor', detail };
   });
 }
 
-function healthPanel() {
-  return h('div', { class: 'health', id: 'health' },
-    sourceHealth().map((r) => h('div', { class: 'health-row' },
-      h('span', { class: `dot ${r.state === 'ok' ? '' : r.state}` }),
-      h('span', { class: 'grow' }, r.name, h('small', {}, r.detail)))),
-    h('div', { class: 'row-actions' },
-      h('button', { class: 'btn small', type: 'button', onclick: () => browser.reload() }, icon('refresh'), 'Yeniden dene')));
+function healthRows() {
+  return sourceHealth().map((r) => h('div', { class: 'health-row' },
+    h('span', { class: `dot ${r.state === 'ok' ? '' : r.state}`, 'aria-hidden': 'true' }),
+    h('span', { class: 'grow' }, r.name, h('small', {}, r.detail)),
+    h('span', { class: 'state' }, r.label)));
 }
+
+// ---------------------------------------------------------------- üst çubuk
+
+const PAGES = { favorites: 'Favoriler', history: 'Geçmiş', settings: 'Ayarlar' };
+
+function renderTop() {
+  const top = $('top');
+  if (!top) return;
+  const bad = Object.keys(S.failures).length;
+  const favCount = store.favorites.length;
+  const navBtn = (view, label, ic, extra = null) => h('button', { class: 'icon-btn', type: 'button', 'aria-label': label,
+    'aria-current': ui.view === view ? 'page' : null, title: label, onclick: () => switchView(view) },
+  icon(ic, ui.view === view && ic === 'heart' ? 'fill' : ''), extra);
+  top.replaceChildren(h('div', { class: 'wrap' },
+    ui.view === 'browse'
+      ? h('button', { class: 'brand', type: 'button', 'aria-label': 'Vitrin ana sayfa', onclick: () => window.scrollTo({ top: 0, behavior: 'smooth' }) },
+        h('span', { class: 'brand-mark' }, icon('play')), h('span', { class: 'brand-name' }, 'Vitrin'))
+      : h('button', { class: 'back', type: 'button', 'aria-label': 'Keşfet', onclick: () => switchView('browse') }, icon('back'), 'Keşfet'),
+    h('nav', { class: 'nav', 'aria-label': 'Sayfalar' },
+      ui.view === 'browse' && h('button', { class: 'icon-btn', type: 'button', title: 'Kaynak durumu',
+        'aria-label': `Kaynak durumu${S.loading ? ': aranıyor' : bad ? `: ${bad} kaynak sorunlu` : ''}`, onclick: () => openSheet('health') },
+      icon('activity'), h('span', { class: `status-dot ${S.loading && S.pending.length ? 'wait' : bad ? 'bad' : ''}`, 'aria-hidden': 'true' })),
+      navBtn('history', 'Geçmiş', 'clock'),
+      navBtn('favorites', 'Favoriler', 'heart', favCount > 0 && ui.view !== 'favorites' ? h('span', { class: 'count', 'aria-hidden': 'true' }, String(Math.min(favCount, 99))) : null),
+      navBtn('settings', 'Ayarlar', 'gear'))));
+}
+
+addEventListener('scroll', () => $('top')?.classList.toggle('scrolled', scrollY > 4), { passive: true });
 
 // ---------------------------------------------------------------- Keşfet
 
 let rendered = { view: null, ids: [] };   // ızgarada şu an duran kartlar (yenileri sona eklenir, liste baştan kurulmaz)
 
+function runSearch(text) { S.freeText = text; store.addSearch(text); browser.refresh(); }
+
 function browseHead() {
   const draft = $('main')?.querySelector('input[name=q]')?.value ?? S.freeText;
-  const health = sourceHealth();
-  const bad = health.filter((r) => r.state === 'bad').length;
   const searches = store.searches;
-
   const hidden = [];
   if (S.hiddenDuplicates) hidden.push(`${S.hiddenDuplicates} yinelenen`);
   if (S.hiddenWatched) hidden.push(`${S.hiddenWatched} izlenmiş`);
-  const fails = Object.entries(S.failures);
-  const runSearch = (text) => { S.freeText = text; store.addSearch(text); browser.refresh(); };
+  const fails = Object.keys(S.failures);
+  const sortTitle = SORTS.find((s) => s.id === S.sort)?.title || 'İlgili';
+  const n = S.selected.size;
 
   return h('div', { id: 'head' },
-    h('header', { class: 'appbar' },
-      h('div', { class: 'appbar-row' },
-        h('div', { class: 'brand' }, h('span', { class: 'brand-mark' }, icon('play')), h('h1', { class: 'page-title' }, 'Vitrin')),
-        h('button', { class: `pill ${bad ? 'bad' : ''}`, type: 'button', 'aria-expanded': ui.showHealth ? 'true' : 'false', 'aria-controls': 'health',
-          onclick: () => { ui.showHealth = !ui.showHealth; renderMain(); } },
-          h('span', { class: 'dot' }), bad ? `${bad} kaynak sorunlu` : 'Kaynaklar')),
-      h('div', { class: 'searchwrap' },
-        h('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); e.target.q.blur(); runSearch(e.target.q.value); } },
-          icon('search'),
-          h('input', { name: 'q', type: 'search', value: draft, placeholder: 'Ara — Türkçe ya da İngilizce', 'aria-label': 'Ara',
-            autocomplete: 'off', enterkeyhint: 'search',
-            onfocus: (e) => e.target.closest('.searchwrap')?.classList.add('open'),
-            onblur: (e) => { const w = e.target.closest('.searchwrap'); setTimeout(() => w?.classList.remove('open'), 250); } }),
-          (draft || S.freeText) && h('button', { class: 'clear-q', type: 'button', 'aria-label': 'Aramayı temizle',
-            onclick: (e) => { e.currentTarget.form.q.value = ''; runSearch(''); } }, icon('x'))),
-        searches.length > 0 && h('div', { class: 'recent' }, h('small', {}, 'Son aramalar'),
-          searches.map((t) => h('button', { class: 'chip small', type: 'button',
-            // Dokunuş, arama kutusu odağını kaybetmeden önce yakalanır.
-            onpointerdown: (e) => e.preventDefault(), onclick: () => runSearch(t) }, t)),
-          h('button', { class: 'link', type: 'button', onpointerdown: (e) => e.preventDefault(),
-            onclick: () => { store.clearSearches(); renderMain(); } }, 'Temizle')))),
+    h('div', { class: 'searchwrap' },
+      h('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); e.target.q.blur(); runSearch(e.target.q.value); } },
+        icon('search'),
+        h('input', { name: 'q', type: 'search', value: draft, placeholder: 'Ara — Türkçe ya da İngilizce', 'aria-label': 'Video ara',
+          autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'search',
+          onfocus: (e) => e.target.closest('.searchwrap')?.classList.add('open'),
+          onblur: (e) => { const w = e.target.closest('.searchwrap'); setTimeout(() => w?.classList.remove('open'), 250); } }),
+        (draft || S.freeText) && h('button', { class: 'icon-btn clear-q', type: 'button', 'aria-label': 'Aramayı temizle',
+          onclick: (e) => { e.currentTarget.form.q.value = ''; runSearch(''); } }, icon('x'))),
+      searches.length > 0 && h('div', { class: 'recent' }, h('span', { class: 'label' }, 'Son aramalar'),
+        searches.map((t) => h('button', { class: 'chip', type: 'button',
+          // Dokunuş, arama kutusu odağını kaybetmeden önce yakalanır.
+          onpointerdown: (e) => e.preventDefault(), onclick: () => runSearch(t) }, t)),
+        h('button', { class: 'chip ghost', type: 'button', onpointerdown: (e) => e.preventDefault(),
+          onclick: () => { store.clearSearches(); renderMain(); } }, 'Temizle'))),
 
     installBanner(),
 
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Kategoriler' },
-      S.selected.size > 0 && chip(`✕ Temizle (${S.selected.size})`, false, () => { S.selected.clear(); browser.refresh(); }, 'clear'),
-      CATEGORIES.map((c) => chip(c.title, S.selected.has(c.id), () => {
-        S.selected.has(c.id) ? S.selected.delete(c.id) : S.selected.add(c.id);
-        browser.refresh();
-      }))),
+    h('div', { class: 'filterbar' },
+      h('button', { class: `chip strong ${n ? 'on' : ''}`, type: 'button', 'aria-label': `Filtreler${n ? `, ${n} etkin` : ''}`, 'aria-haspopup': 'dialog',
+        onclick: () => openSheet('filters') }, icon('sliders'), 'Filtreler', n > 0 && h('span', { class: 'badge-n', 'aria-hidden': 'true' }, String(n))),
+      h('div', { class: 'chips grow', role: 'group', 'aria-label': 'Kategoriler' },
+        n > 0 && chip('Temizle', false, () => { S.selected.clear(); browser.refresh(); }, 'clear ghost', { 'aria-label': 'Kategorileri temizle' }),
+        // Seçili kategoriler başa gelir: çok kategori varken seçimler kaybolmaz.
+        CATEGORIES.filter((c) => S.selected.has(c.id)).concat(CATEGORIES.filter((c) => !S.selected.has(c.id))).map((c) => chip(c.title, S.selected.has(c.id), () => {
+          S.selected.has(c.id) ? S.selected.delete(c.id) : S.selected.add(c.id);
+          browser.refresh();
+        })))),
 
-    h('div', { class: 'controls' },
-      S.selected.size > 1 && h('div', { class: 'segmented', role: 'group', 'aria-label': 'Birleştirme' },
-        [['all', 'Hepsi (VE)'], ['any', 'Herhangi (VEYA)']].map(([id, label]) => h('button', { type: 'button', class: S.combine === id ? 'on' : '',
-          'aria-pressed': S.combine === id ? 'true' : 'false', onclick: () => { S.combine = id; browser.refresh(); } }, label))),
-      h('span', { class: 'grow' }),
-      h('label', { class: 'select' }, icon('sort'),
-        h('select', { 'aria-label': 'Sıralama', onchange: (e) => { S.sort = e.target.value; browser.refresh(); } },
-          SORTS.map((s) => h('option', { value: s.id, selected: S.sort === s.id }, s.title))), icon('down'))),
-
-    ui.showHealth && healthPanel(),
-    hidden.length > 0 && h('p', { class: 'status' }, `${hidden.join(' · ')} video gizlendi`),
     S.skippedForRelay.length > 0 && h('div', { class: 'notice' }, icon('info'),
       h('div', {}, h('p', {}, `Aracı olmadığı için kapalı: ${S.skippedForRelay.join(', ')}.`), h('p', {}, 'Ayrıntı Ayarlar\'da.'))),
     fails.length > 0 && h('div', { class: 'notice warn', role: 'alert' }, icon('alert'),
-      h('div', { class: 'grow' }, fails.map(([n, m]) => h('p', {}, `${n}: ${m}`)),
+      h('div', { class: 'grow' },
+        h('p', {}, h('strong', {}, fails.length === 1 ? '1 kaynak şu an sonuç vermiyor' : `${fails.length} kaynak şu an sonuç vermiyor`), `: ${fails.join(', ')}. Diğer kaynakların sonuçları gösteriliyor.`),
         h('div', { class: 'actions' },
-          h('button', { class: 'btn small', type: 'button', onclick: () => browser.reload() }, icon('refresh'), 'Yeniden dene'),
-          !ui.showHealth && h('button', { class: 'btn small ghost', type: 'button', onclick: () => { ui.showHealth = true; renderMain(); } }, 'Kaynak durumu')))));
+          h('button', { class: 'btn sm', type: 'button', onclick: () => browser.reload() }, icon('refresh'), 'Yeniden dene'),
+          h('button', { class: 'btn sm ghost', type: 'button', onclick: () => openSheet('health') }, 'Ayrıntılar')))),
+
+    h('div', { class: 'resultbar' },
+      h('p', { class: 'summary grow', 'aria-live': 'polite' },
+        S.videos.length ? h('strong', {}, `${S.videos.length} video`) : (S.loading ? 'Aranıyor…' : ''),
+        hidden.length ? `${S.videos.length ? ' · ' : ''}${hidden.join(' · ')} video gizlendi` : ''),
+      h('button', { class: 'chip', type: 'button', 'aria-label': `Sıralama: ${sortTitle}`, 'aria-haspopup': 'dialog', onclick: () => openSheet('sort') },
+        icon('sort', 'sm'), sortTitle)));
 }
 
 function browseFoot() {
@@ -245,54 +319,61 @@ function browseFoot() {
   else if (!list.length) {
     const actions = [];
     if (S.selected.size) actions.push(h('button', { class: 'btn', type: 'button', onclick: () => { S.selected.clear(); browser.refresh(); } }, 'Kategorileri temizle'));
-    if (S.freeText) actions.push(h('button', { class: 'btn', type: 'button', onclick: () => { S.freeText = ''; browser.refresh(); } }, 'Aramayı temizle'));
-    actions.push(h('button', { class: 'btn ghost', type: 'button', onclick: () => switchView('settings') }, 'Kaynakları yönet'));
-    body = emptyState('search', 'Sonuç yok', S.selected.size > 1 && S.combine === 'all'
-      ? 'Seçtiğin kategorilerin hepsine uyan video bulunamadı. “Herhangi (VEYA)” seçeneğini ya da daha az kategoriyi dene.'
-      : 'Farklı bir kategori, arama ya da kaynak dene.', ...actions);
+    if (S.freeText) actions.push(h('button', { class: 'btn', type: 'button', onclick: () => runSearch('') }, 'Aramayı temizle'));
+    actions.push(h('button', { class: 'btn ghost', type: 'button', onclick: () => openSheet('health') }, 'Kaynak durumu'));
+    body = emptyState('search', 'Sonuç bulunamadı', S.selected.size > 1 && S.combine === 'all'
+      ? 'Seçtiğin kategorilerin hepsine birden uyan video yok. Filtrelerden “Herhangi biri” eşleşmesini ya da daha az kategoriyi dene.'
+      : 'Farklı bir kelime, kategori ya da kaynak dene.', ...actions);
   } else if (!browser.canLoadMore) body = h('p', { class: 'end' }, 'Hepsi bu kadar');
   return h('div', { id: 'foot' }, body, h('div', { id: 'sentinel' }));
 }
 
-function renderGrid(root, head, list, foot) {
+function renderGrid(root, head, list, foot, featured = false) {
   let grid = $('grid');
   const ids = list.map((v) => v.id);
   const continues = grid && rendered.view === ui.view && rendered.ids.length <= ids.length && rendered.ids.every((id, i) => id === ids[i]);
-  if (!grid || rendered.view !== ui.view) { grid = h('div', { id: 'grid', class: 'grid' }); root.replaceChildren(head, grid, foot); }
-  else { $('head').replaceWith(head); $('foot').replaceWith(foot); }
+  if (!grid || rendered.view !== ui.view) {
+    grid = h('div', { id: 'grid', class: 'grid' });
+    root.replaceChildren(h('div', { class: 'wrap' }, head, grid, foot));
+  } else { $('head').replaceWith(head); $('foot').replaceWith(foot); }
+  grid.classList.toggle('featured', featured && list.length >= 3);
   if (continues) grid.append(...list.slice(rendered.ids.length).map(card));
   else grid.replaceChildren(...list.map(card));
   rendered = { view: ui.view, ids };
 }
 
 function renderBrowse(root) {
-  // Yeniden çizimde yazılmakta olan aramayı, odağı ve kategori şeridinin kaydırmasını koru.
+  // Yeniden çizimde yazılmakta olan aramayı, odağı, imleci ve kategori şeridinin kaydırmasını koru.
   const oldInput = root.querySelector('input[name=q]');
   const hadFocus = oldInput && document.activeElement === oldInput;
+  const caret = hadFocus ? [oldInput.selectionStart, oldInput.selectionEnd] : null;
   const chipScroll = root.querySelector('.chips')?.scrollLeft || 0;
-  renderGrid(root, browseHead(), S.videos, browseFoot());
+  renderGrid(root, browseHead(), S.videos, browseFoot(), true);
   const chips = root.querySelector('.chips');
   if (chips) chips.scrollLeft = chipScroll;
-  if (hadFocus) root.querySelector('input[name=q]')?.focus();
+  if (hadFocus) {
+    const input = root.querySelector('input[name=q]');
+    input?.focus({ preventScroll: true });
+    try { input?.setSelectionRange(...caret); } catch { /* bazı türlerde desteklenmez */ }
+  }
   scrollWatcher.disconnect();          // eski (DOM'dan çıkmış) gözcü bırakılır
   scrollWatcher.observe($('sentinel'));
 }
 
 const scrollWatcher = new IntersectionObserver((entries) => {
   if (entries.some((e) => e.isIntersecting) && S.videos.length && !S.loading && ui.view === 'browse') browser.loadMore();
-}, { rootMargin: '700px' });
+}, { rootMargin: '800px' });
 
 // ---------------------------------------------------------------- Favoriler ve Geçmiş
 
-function pageHead(title, count) {
-  return h('div', { id: 'head' }, h('header', { class: 'appbar' }, h('div', { class: 'appbar-row' },
-    h('h1', { class: 'page-title grow' }, title), count != null && h('span', { class: 'pill' }, String(count)))));
+function pageHead(title, count = null) {
+  return h('div', { id: 'head', class: 'page-head' }, h('h1', {}, title), count != null && h('span', { class: 'count' }, String(count)));
 }
 
 function renderFavorites(root) {
   const list = store.favorites;
   const foot = h('div', { id: 'foot' }, !list.length && emptyState('heart', 'Henüz favori yok',
-    'Bir videoyu açıp kalp simgesine dokunarak buraya ekleyebilirsin.',
+    'Bir videonun kapağındaki ya da oynatıcıdaki kalp simgesine dokunarak buraya ekleyebilirsin.',
     h('button', { class: 'btn primary', type: 'button', onclick: () => switchView('browse') }, 'Keşfete git')));
   renderGrid(root, pageHead('Favoriler', list.length || null), list, foot);
 }
@@ -301,16 +382,20 @@ function renderHistory(root) {
   const recent = store.recent;
   const resumable = recent.filter((e) => store.resumePosition(e.video) > 0);
   rendered = { view: null, ids: [] };
-  root.replaceChildren(...nodes([
-    pageHead('Geçmiş'),
+  root.replaceChildren(h('div', { class: 'wrap' },
+    pageHead('Geçmiş', recent.length || null),
     !recent.length && emptyState('clock', 'Henüz izlenen yok', 'Açtığın videolar burada görünür; yarım kalanlara kaldığın yerden devam edebilirsin.',
       h('button', { class: 'btn primary', type: 'button', onclick: () => switchView('browse') }, 'Keşfete git')),
     resumable.length > 0 && h('div', { class: 'section-head' }, h('h2', {}, 'Kaldığın yerden devam et')),
     resumable.length > 0 && h('div', { class: 'rail' }, resumable.map((e) => card(e.video))),
-    recent.length > 0 && h('div', { class: 'section-head' }, h('h2', {}, 'Son izlenenler'), h('span', { class: 'count' }, String(recent.length))),
+    recent.length > 0 && h('div', { class: 'section-head' }, h('h2', {}, 'Son izlenenler')),
     recent.length > 0 && h('div', { class: 'grid', id: 'grid' }, recent.map((e) => card(e.video))),
-    recent.length > 0 && h('div', { class: 'row-actions' },
-      h('button', { class: 'btn danger', type: 'button', onclick: () => { store.clearHistory(); renderMain(); } }, 'Geçmişi temizle'))]));
+    recent.length > 0 && h('div', { class: 'row-actions', style: 'padding:32px 0 0' },
+      h('button', { class: 'btn danger', type: 'button', onclick: () => {
+        const before = store.watchedCount;
+        store.clearHistory(); renderMain();
+        toast(`Geçmiş temizlendi (${before} video)`);
+      } }, 'Geçmişi temizle'))));
 }
 
 // ---------------------------------------------------------------- Ayarlar
@@ -318,49 +403,37 @@ function renderHistory(root) {
 function renderSettings(root) {
   rendered = { view: null, ids: [] };
   const st = store.settings;
-  const toggle = (label, checked, onchange, sub) => h('label', { class: 'row' },
-    h('span', { class: 'grow' }, label, sub && h('small', {}, sub)),
+  const health = new Map(sourceHealth().map((r) => [r.id, r]));
+  const toggle = (label, checked, onchange, sub, lead = null) => h('label', { class: 'row' }, lead,
+    h('span', { class: 'text' }, h('span', {}, label), sub && h('small', {}, sub)),
     h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked, onchange: (e) => onchange(e.target.checked) }), h('span')));
   const group = (title, ...rows) => [h('h3', { class: 'group-title' }, title), h('div', { class: 'group' }, rows)];
   const foot = (...text) => h('p', { class: 'foot' }, ...text);
+  const segmented = (label, options, value, onpick) => h('div', { class: 'segmented', role: 'group', 'aria-label': label },
+    options.map(([id, title]) => h('button', { type: 'button', 'aria-pressed': id === value ? 'true' : 'false', 'data-id': id, onclick: (e) => onpick(id, e) }, title)));
 
-  root.replaceChildren(h('div', { id: 'settings' },
-    pageHead('Ayarlar'),
+  const sources = getProviders().map((p) => {
+    const r = health.get(p.id);
+    const sub = [p.lang === 'tr' ? 'Türkçe' : 'Yabancı',
+      p.relayForSearch && !net.hasRelay ? 'aracı gerekli — şu an kapalı' : null,
+      !p.relayForSearch && p.relayForPlayback && !net.hasRelay ? 'oynatma için aracı gerekli' : null,
+      r && !st.disabled.includes(p.id) && !(p.relayForSearch && !net.hasRelay) ? r.detail : null].filter(Boolean).join(' · ');
+    return toggle(p.name, !st.disabled.includes(p.id), (on) => {
+      const d = new Set(store.settings.disabled);
+      on ? d.delete(p.id) : d.add(p.id);
+      store.update({ disabled: [...d] });
+      toast(on ? `${p.name} açıldı` : `${p.name} kapatıldı`);
+    }, sub, h('span', { class: `status-dot ${r?.state === 'bad' ? 'bad' : r?.state === 'wait' ? 'wait' : ''}`, style: r?.state === 'off' ? 'opacity:.35' : null, 'aria-hidden': 'true' }));
+  });
 
-    group('Kaynak durumu', sourceHealth().map((r) => h('div', { class: 'health-row' },
-      h('span', { class: `dot ${r.state === 'ok' ? '' : r.state}` }), h('span', { class: 'grow' }, r.name, h('small', {}, r.detail)))),
-    h('div', { class: 'row-actions' }, h('button', { class: 'btn small', type: 'button', onclick: async () => { await browser.reload(); renderMain(); } }, icon('refresh'), 'Hepsini yeniden dene'))),
-    foot('Son aramada her kaynağın verdiği sonuç sayısı ve yanıt süresi. Bir kaynak bozulursa diğerleri çalışmaya devam eder; bozuk kaynak o arama boyunca tekrar sorulmaz.'),
-
-    group('Reklam engelleyici',
-      h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Reklam engelleyici DNS', h('small', {}, 'Telefonun tamamında reklam ve izleyicileri engeller')),
-        h('a', { class: 'btn small', href: 'reklamsiz-dns.mobileconfig' }, 'Kur'))),
-    h('ul', { class: 'foot list' },
-      h('li', {}, 'XVideos, XNXX, RedTube, Doeda ve Doeda One videoları telefonun kendi oynatıcısında açılır — reklamsız.'),
-      h('li', {}, 'Diğer sitelerin gömülü oynatıcıları korumalı çerçevede açılır: açılır pencereler, yeni sekme reklamları ve siteye yönlendirme engellenir.'),
-      h('li', {}, 'DNS profili ücretsiz AdGuard DNS\'i şifreli kullanır; yetişkin siteleri engellemez. Aynı anda tek DNS ayarı etkin olur (Ayarlar › Genel › VPN ve Aygıt Yönetimi › DNS).')),
-
-    group('Filtreler',
-      h('label', { class: 'row' }, h('span', { class: 'grow' }, 'Yinelenenleri gizle'),
-        h('span', { class: 'select' }, h('select', { onchange: (e) => { store.update({ dedupeLevel: Number(e.target.value) }); renderMain(); } },
-          DEDUPE_LEVELS.map((l) => h('option', { value: l.id, selected: st.dedupeLevel === l.id }, l.title))), icon('down'))),
-      toggle('İzlediklerimi gizle', st.hideWatched, (on) => store.update({ hideWatched: on })),
-      h('div', { class: 'row-actions' }, h('button', { class: 'btn small danger', type: 'button', disabled: store.watchedCount === 0,
-        onclick: () => { store.clearHistory(); renderMain(); } }, `İzleme geçmişini temizle (${store.watchedCount} video)`))),
-    foot(DEDUPE_LEVELS[st.dedupeLevel].detail, ' Gizlenen kopyalar kaybolmaz: kartta “+1” olarak görünür ve oynatıcıdan seçilebilir.'),
-
-    group('Kaynaklar',
-      getProviders().map((p) => toggle(p.name, !st.disabled.includes(p.id), (on) => {
-        const d = new Set(store.settings.disabled);
-        on ? d.delete(p.id) : d.add(p.id);
-        store.update({ disabled: [...d] });
-      }, [p.lang === 'tr' ? 'Türkçe' : 'Yabancı',
-          p.relayForSearch && !net.hasRelay ? 'aracı gerekli — şu an kapalı' : null,
-          !p.relayForSearch && p.relayForPlayback && !net.hasRelay ? 'oynatma için aracı gerekli' : null].filter(Boolean).join(' · '))),
-      st.customSites.map((site) => h('div', { class: 'row' }, h('span', { class: 'grow' }, site.name, h('small', {}, site.baseURL)),
-        h('button', { class: 'btn small danger', type: 'button', onclick: () => {
-          store.update({ customSites: store.settings.customSites.filter((x) => x.id !== site.id) }); renderMain();
-        } }, 'Sil')))),
+  const left = [
+    group('Kaynaklar', sources,
+      st.customSites.map((site) => h('div', { class: 'row' }, h('span', { class: 'text' }, h('span', {}, site.name), h('small', {}, site.baseURL)),
+        h('button', { class: 'btn sm danger', type: 'button', onclick: () => {
+          store.update({ customSites: store.settings.customSites.filter((x) => x.id !== site.id) }); renderMain(); toast(`“${site.name}” silindi`);
+        } }, 'Sil'))),
+      h('div', { class: 'row-actions' }, h('button', { class: 'btn sm', type: 'button', onclick: async () => { const p = browser.reload(); renderMain(); await p; renderMain(); } }, icon('refresh'), 'Hepsini yeniden dene'))),
+    foot('Her kaynağın son aramadaki sonuç sayısı ve yanıt süresi. Bir kaynak bozulursa diğerleri çalışmaya devam eder.'),
 
     group('Site ekle (WordPress)',
       h('form', { class: 'stack', onsubmit: (e) => {
@@ -371,38 +444,72 @@ function renderSettings(root) {
         if (msg) { f.querySelector('.err').textContent = msg; return; }
         store.update({ customSites: store.settings.customSites.concat([site]) });
         renderMain();
+        toast(`“${site.name}” eklendi`);
       } },
-        h('input', { name: 'name', placeholder: 'Site adı (isteğe bağlı)', autocomplete: 'off', 'aria-label': 'Site adı' }),
-        h('input', { name: 'address', placeholder: 'Alan adı — örn. ornek.com', autocomplete: 'off', autocapitalize: 'none', inputmode: 'url', 'aria-label': 'Alan adı' }),
-        h('label', { class: 'row', style: 'padding:0' }, h('span', { class: 'grow' }, 'Arama dili'),
-          h('span', { class: 'select' }, h('select', { name: 'lang' }, h('option', { value: 'tr' }, 'Türkçe'), h('option', { value: 'en' }, 'İngilizce')), icon('down'))),
+        h('input', { class: 'field', name: 'name', placeholder: 'Site adı (isteğe bağlı)', autocomplete: 'off', 'aria-label': 'Site adı' }),
+        h('input', { class: 'field', name: 'address', placeholder: 'Alan adı — örn. ornek.com', autocomplete: 'off', autocapitalize: 'none', inputmode: 'url', 'aria-label': 'Alan adı' }),
+        h('input', { type: 'hidden', name: 'lang', value: 'tr' }),
+        h('div', { class: 'row', style: 'padding:0;min-height:0' }, h('span', { class: 'text' }, h('span', {}, 'Arama dili')),
+          segmented('Arama dili', [['tr', 'Türkçe'], ['en', 'İngilizce']], 'tr', (id, e) => {
+            // Form gönderilene kadar yalnızca seçim gösterilir; değer gizli alanda tutulur.
+            const seg = e.currentTarget.closest('.segmented');
+            seg.closest('form').elements.lang.value = id;
+            for (const b of seg.querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.id === id ? 'true' : 'false');
+          })),
         h('button', { class: 'btn', type: 'submit' }, 'Siteyi ekle'),
         h('p', { class: 'err', role: 'alert' }))),
+  ];
+
+  const right = [
+    group('Filtreler',
+      h('div', { class: 'row column' }, h('span', { class: 'text' }, h('span', {}, 'Yinelenenleri gizle'), h('small', {}, DEDUPE_LEVELS[st.dedupeLevel].detail)),
+        segmented('Yinelenenleri gizle', DEDUPE_LEVELS.map((l) => [l.id, l.title]), st.dedupeLevel, (id) => { store.update({ dedupeLevel: Number(id) }); renderMain(); })),
+      toggle('İzlediklerimi gizle', st.hideWatched, (on) => store.update({ hideWatched: on }), 'Açtığın videolar sonuçlarda görünmez'),
+      h('div', { class: 'row-actions' }, h('button', { class: 'btn sm danger', type: 'button', disabled: store.watchedCount === 0,
+        onclick: () => { const n = store.watchedCount; store.clearHistory(); renderMain(); toast(`İzleme geçmişi temizlendi (${n} video)`); } },
+      `İzleme geçmişini temizle (${store.watchedCount} video)`))),
+    foot('Gizlenen kopyalar kaybolmaz: kartta “+1” olarak görünür ve oynatıcıdan seçilebilir.'),
+
+    group('Reklam engelleyici',
+      h('div', { class: 'row' }, h('span', { class: 'text' }, h('span', {}, 'Reklam engelleyici DNS'), h('small', {}, 'Telefonun tamamında reklam ve izleyicileri engeller')),
+        h('a', { class: 'btn sm', href: 'reklamsiz-dns.mobileconfig' }, 'Kur'))),
+    h('ul', { class: 'foot list' },
+      h('li', {}, 'XVideos, XNXX, RedTube, Doeda ve Doeda One videoları telefonun kendi oynatıcısında açılır — reklamsız.'),
+      h('li', {}, 'Diğer sitelerin gömülü oynatıcıları korumalı çerçevede açılır: açılır pencereler ve siteye yönlendirme engellenir.'),
+      h('li', {}, 'DNS profili ücretsiz AdGuard DNS\'i şifreli kullanır; yetişkin siteleri engellemez.')),
 
     group('Aracı (relay)',
+      h('div', { class: 'row' }, h('span', { class: `status-dot ${ui.relayStatus === 'bağlı' ? '' : 'bad'}`, 'aria-hidden': 'true' }),
+        h('span', { class: 'text' }, h('span', {}, 'Bağlantı'), h('small', {}, `Durum: ${ui.relayStatus}`))),
       h('form', { class: 'stack', onsubmit: async (e) => {
         e.preventDefault();
         store.update({ relayURL: e.target.relay.value.trim() });
         ui.relayStatus = 'aranıyor…'; renderMain();
         await detectRelay(); renderMain();
+        toast(ui.relayStatus === 'bağlı' ? 'Aracıya bağlanıldı' : 'Aracıya ulaşılamadı', { kind: ui.relayStatus === 'bağlı' ? 'ok' : 'warn' });
       } },
-        h('input', { name: 'relay', value: st.relayURL, placeholder: 'https://…workers.dev/r (isteğe bağlı)', autocomplete: 'off', autocapitalize: 'none', inputmode: 'url', 'aria-label': 'Aracı adresi' }),
+        h('input', { class: 'field', name: 'relay', value: st.relayURL, placeholder: 'https://…workers.dev/r (isteğe bağlı)', autocomplete: 'off', autocapitalize: 'none', inputmode: 'url', 'aria-label': 'Aracı adresi' }),
         h('button', { class: 'btn', type: 'submit' }, 'Kaydet ve dene'))),
-    foot(`Durum: ${ui.relayStatus}. Tarayıcı, izin vermeyen sitelerin arama sonuçlarını doğrudan okuyamaz; bu istekler aracıdan geçer. Videolar ve oynatıcılar telefonundan doğrudan yüklenir; tek istisna, dosyalarını yalnızca kendi oynatıcılarına veren Türk siteleridir (Doeda, Doeda One). Uygulama aracıyla aynı adreste kuruluysa burayı boş bırak.`),
+    foot('Tarayıcı, izin vermeyen sitelerin arama sonuçlarını doğrudan okuyamaz; bu istekler aracıdan geçer. Uygulama aracıyla aynı adreste kuruluysa adresi boş bırak.'),
 
-    group('Yerel uygulama (IPA)',
-      h('div', { class: 'row' }, h('span', { class: 'grow' }, 'iOS uygulaması', h('small', {}, 'Kendi oynatıcısı ve kalite menüsü olan sürüm (SideStore / AltStore)')),
-        h('a', { class: 'btn small', href: 'ipa/' }, 'Kurulum'))),
+    group('Uygulama',
+      h('div', { class: 'row' }, h('span', { class: 'text' }, h('span', {}, 'iOS uygulaması (IPA)'), h('small', {}, 'Kendi oynatıcısı ve kalite menüsü olan sürüm')),
+        h('a', { class: 'btn sm', href: 'ipa/' }, 'Kurulum')),
+      h('div', { class: 'row' }, h('span', { class: 'text' }, h('span', {}, 'Ana ekran profili'), h('small', {}, 'Web sürümünü tam ekran uygulama olarak kurar')),
+        h('a', { class: 'btn sm', href: 'vitrin.mobileconfig' }, 'Kur'))),
 
-    group('Ağ, gizlilik ve güvenlik',
-      h('div', { class: 'row' }, h('span', { class: 'grow' }, 'DNS ve VPN', h('small', {}, 'Telefonun DNS ve VPN ayarları olduğu gibi kullanılır.'))),
-      h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Güvenlik filtresi', h('small', {}, 'Reşit olmayanları çağrıştıran içerikler her zaman filtrelenir; kapatılamaz.'))),
-      h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Veriler', h('small', {}, 'Geçmiş, favoriler ve aramalar yalnızca bu cihazda saklanır.'))))));
+    group('Gizlilik ve güvenlik',
+      h('div', { class: 'row' }, icon('shield'), h('span', { class: 'text' }, h('span', {}, 'Güvenlik filtresi'), h('small', {}, 'Reşit olmayanları çağrıştıran içerikler her zaman filtrelenir; kapatılamaz.'))),
+      h('div', { class: 'row' }, icon('layers'), h('span', { class: 'text' }, h('span', {}, 'DNS ve VPN'), h('small', {}, 'Telefonun DNS ve VPN ayarları olduğu gibi kullanılır.'))),
+      h('div', { class: 'row' }, icon('info'), h('span', { class: 'text' }, h('span', {}, 'Veriler'), h('small', {}, 'Geçmiş, favoriler ve aramalar yalnızca bu cihazda saklanır.')))),
+  ];
+
+  root.replaceChildren(h('div', { class: 'wrap settings-wrap', id: 'settings' },
+    pageHead('Ayarlar'),
+    h('div', { class: 'settings-grid' }, h('div', {}, left), h('div', {}, right))));
 }
 
-// ---------------------------------------------------------------- görünümler ve sekme çubuğu
-
-const TABS = [['browse', 'Keşfet', 'grid'], ['favorites', 'Favoriler', 'heart'], ['history', 'Geçmiş', 'clock'], ['settings', 'Ayarlar', 'gear']];
+// ---------------------------------------------------------------- görünümler
 
 function switchView(view) {
   const leavingSettings = ui.view === 'settings' && view !== 'settings';
@@ -410,13 +517,7 @@ function switchView(view) {
   window.scrollTo(0, 0);
   if (leavingSettings) browser.refresh();   // kaynak/filtre değişiklikleri uygulanır
   renderMain();
-}
-
-function renderTabs() {
-  const nav = $('tabs');
-  nav.replaceChildren(...nodes(TABS.map(([id, label, ic]) => h('button', { type: 'button', class: ui.view === id ? 'on' : '', 'aria-label': label,
-    'aria-current': ui.view === id ? 'page' : null, onclick: () => (ui.view === id ? window.scrollTo({ top: 0, behavior: 'smooth' }) : switchView(id)) },
-    icon(ic, ui.view === id && ic === 'heart' ? 'fill' : ''), h('span', {}, label)))));
+  $('main')?.focus({ preventScroll: true });
 }
 
 function renderMain() {
@@ -427,18 +528,112 @@ function renderMain() {
   else if (ui.view === 'favorites') renderFavorites(root);
   else if (ui.view === 'history') renderHistory(root);
   else renderSettings(root);
-  renderTabs();
+  renderTop();
+  document.title = ui.view === 'browse' ? 'Vitrin' : `${PAGES[ui.view]} · Vitrin`;
 }
 
 /** Favori / ilerleme gibi kart içi değişikliklerde ızgarayı baştan kurmak için. */
 function redrawGrid() { rendered = { view: null, ids: [] }; renderMain(); }
 
+/** Oynatıcı ya da panel açıkken arkadaki sayfa etkileşime ve ekran okuyucuya kapalıdır. */
+function syncInert() {
+  const blocked = !!ui.player || !!ui.sheet;
+  for (const id of ['main', 'top']) { const el = $(id); if (el) el.inert = blocked; }
+  if ($('player')) $('player').inert = !!ui.sheet;
+  document.body.classList.toggle('locked', blocked);
+}
+
+// ---------------------------------------------------------------- alt paneller (filtre, sıralama, kaynak durumu)
+
+function openSheet(kind) {
+  const returnFocus = document.activeElement;
+  ui.sheet = { kind, returnFocus,
+    draft: kind === 'filters' ? { selected: new Set(S.selected), combine: S.combine, sort: S.sort } : null };
+  renderSheet();
+  syncInert();
+  $('sheet').querySelector('.panel button, .panel [tabindex]')?.focus();
+}
+
+function closeSheet() {
+  if (!ui.sheet) return;
+  const { returnFocus } = ui.sheet;
+  ui.sheet = null;
+  renderSheet();
+  syncInert();
+  if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+}
+
+function renderSheet() {
+  const host = $('sheet');
+  if (!host) return;
+  const sh = ui.sheet;
+  if (!sh) { host.hidden = true; host.replaceChildren(); return; }
+  let title = '', body = [], footer = null;
+
+  if (sh.kind === 'filters') {
+    const d = sh.draft;
+    title = 'Filtreler';
+    const redraw = () => renderSheet();
+    body = [
+      h('section', { class: 'panel-section' }, h('h3', {}, `Kategoriler${d.selected.size ? ` · ${d.selected.size} seçili` : ''}`),
+        h('div', { class: 'wrap-chips', role: 'group', 'aria-label': 'Kategoriler' }, CATEGORIES.map((c) => chip(c.title, d.selected.has(c.id), () => {
+          d.selected.has(c.id) ? d.selected.delete(c.id) : d.selected.add(c.id); redraw();
+        })))),
+      h('section', { class: 'panel-section' }, h('h3', {}, 'Eşleşme'),
+        h('div', { class: 'segmented full', role: 'group', 'aria-label': 'Eşleşme' },
+          [['all', 'Hepsi birlikte'], ['any', 'Herhangi biri']].map(([id, label]) => h('button', { type: 'button', 'aria-pressed': d.combine === id ? 'true' : 'false',
+            onclick: () => { d.combine = id; redraw(); } }, label))),
+        h('p', { class: 'hint' }, d.combine === 'all'
+          ? 'VE: seçtiğin kategorilerin hepsine uyan videolar. Az ama isabetli sonuç.'
+          : 'VEYA: kategorilerden herhangi birine uyan videolar. Daha çok sonuç.',
+        d.selected.size < 2 ? ' (En az iki kategori seçince etkili olur.)' : '')),
+      h('section', { class: 'panel-section' }, h('h3', {}, 'Sıralama'), sortList(d.sort, (id) => { d.sort = id; redraw(); })),
+    ];
+    footer = [
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => { d.selected.clear(); d.combine = 'all'; d.sort = 'relevance'; redraw(); } }, 'Sıfırla'),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => {
+        S.selected = d.selected; S.combine = d.combine; S.sort = d.sort;
+        closeSheet(); browser.refresh();
+      } }, 'Sonuçları göster'),
+    ];
+  } else if (sh.kind === 'sort') {
+    title = 'Sırala';
+    body = [sortList(S.sort, (id) => { S.sort = id; closeSheet(); browser.refresh(); })];
+  } else if (sh.kind === 'health') {
+    title = 'Kaynak durumu';
+    body = [h('div', { class: 'group', id: 'health' }, healthRows()),
+      h('p', { class: 'foot', style: 'margin:12px 0 0' }, 'Yanıt vermeyen kaynak aramayı durdurmaz; 12 saniye sonra bırakılır. Sonuçlar 5 dakika önbellekte tutulur.')];
+    footer = [h('button', { class: 'btn', type: 'button', onclick: () => browser.reload() }, icon('refresh'), 'Hepsini yeniden dene')];
+  }
+
+  host.hidden = false;
+  host.replaceChildren(
+    h('div', { class: 'scrim', onclick: closeSheet }),
+    h('div', { class: 'panel', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'sheet-title' },
+      h('div', { class: 'panel-grab', 'aria-hidden': 'true' }),
+      h('div', { class: 'panel-head' }, h('h2', { id: 'sheet-title' }, title),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Paneli kapat', onclick: closeSheet }, icon('x'))),
+      h('div', { class: 'panel-body' }, body),
+      footer && h('div', { class: 'panel-foot' }, footer)));
+}
+
+function sortList(value, onpick) {
+  return h('div', { class: 'radio-list', role: 'radiogroup', 'aria-label': 'Sıralama' },
+    SORTS.map((s) => h('button', { type: 'button', role: 'radio', 'aria-checked': s.id === value ? 'true' : 'false', onclick: () => onpick(s.id) },
+      s.title, s.id === value && icon('check'))));
+}
+
 // ---------------------------------------------------------------- oynatıcı
 
-async function openPlayer(video) {
+let playerOpener = null;
+
+async function openPlayer(video, opener = null) {
+  playerOpener = opener;
   const sources = [video].concat(S.alternates.get(video.id) || []);
   ui.player = { video, sources, current: video, status: 'loading', source: null, error: null, guarded: true, variant: 0 };
   renderPlayer();
+  syncInert();
+  $('player').querySelector('[data-close]')?.focus();
   await loadPlayback();
 }
 
@@ -500,12 +695,16 @@ function saveProgressOf(p) {
 }
 
 function playerFrame(p) {
-  if (p.status === 'loading') return h('div', { class: 'frame center', role: 'status' }, h('span', { class: 'spinner' }), h('p', {}, 'Yükleniyor…'));
+  if (p.status === 'loading') {
+    return h('div', { class: 'frame center', role: 'status' }, h('span', { class: 'spinner' }), h('p', {}, 'Video hazırlanıyor…'));
+  }
   if (p.status === 'failed') {
-    return h('div', { class: 'frame center' },
+    const others = p.sources.filter((s) => s !== p.current);
+    return h('div', { class: 'frame center failed', role: 'alert' },
       icon('alert'), h('p', {}, `Oynatılamadı: ${p.error}`),
-      h('div', { class: 'row-chips' }, p.sources.filter((s) => s !== p.current).map((s) =>
-        h('button', { class: 'btn small', type: 'button', onclick: () => { p.current = s; loadPlayback(); } }, `${providerName(s.providerID)} kaynağını dene`))));
+      h('div', { class: 'row-btns' },
+        h('button', { class: 'btn sm primary', type: 'button', onclick: () => loadPlayback() }, icon('refresh'), 'Tekrar dene'),
+        others.map((s) => h('button', { class: 'btn sm', type: 'button', onclick: () => { p.current = s; loadPlayback(); } }, `${providerName(s.providerID)} kaynağını dene`))));
   }
   if (p.source.videos) {
     const variant = p.source.videos[p.variant];
@@ -551,8 +750,9 @@ function playerOptions(p) {
         } }, 'Baştan başla'))));
     }
     if (p.source.videos.length > 1) {
-      out.push(h('div', { class: 'option-group' }, h('small', {}, 'Kalite'),
-        h('div', { class: 'row-chips', role: 'radiogroup', 'aria-label': 'Kalite' }, p.source.videos.map((v, i) => chip(v.label, i === p.variant, () => {
+      out.push(h('div', { class: 'option-group' }, h('h3', {}, 'Kalite'),
+        h('div', { class: 'wrap-chips', role: 'group', 'aria-label': 'Kalite' }, p.source.videos.map((v, i) => chip(v.label, i === p.variant, () => {
+          if (i === p.variant) return;
           const video = $('player').querySelector('video');
           p.seekTo = video ? video.currentTime : 0;
           p.resumeAt = 0;
@@ -561,13 +761,13 @@ function playerOptions(p) {
           renderPlayer();
         }, 'quality-opt')))));
     }
-    out.push(h('p', { class: 'foot' }, 'Video telefonun kendi oynatıcısında açılıyor; site açılmaz, reklam yok.',
-      p.source.fallback ? h('button', { class: 'link', type: 'button', onclick: () => { p.source = { embed: p.source.fallback }; p.note = null; renderPlayer(); } }, ' Açılmıyorsa sitenin oynatıcısıyla aç') : null));
+    out.push(h('p', { class: 'info-line' }, icon('shield'), h('span', {}, 'Video telefonun kendi oynatıcısında açılıyor; site açılmaz, reklam yok.',
+      p.source.fallback ? [' ', h('button', { class: 'link', type: 'button', onclick: () => { p.source = { embed: p.source.fallback }; p.note = null; renderPlayer(); } }, 'Açılmıyorsa sitenin oynatıcısıyla aç')] : null)));
   } else {
-    out.push(h('div', { class: 'notice' }, icon('shield'), h('div', { class: 'grow' },
-      h('p', {}, p.guarded
-        ? 'Kaliteyi oynatıcıdaki ⚙ menüsünden seç. Site açılmaz; çıkış linkleri ve açılır pencereler engelli.'
-        : 'Gevşek mod (bu site için hatırlanır): oynatıcı açılır pencere açabilir, ama uygulamayı siteye götüremez.'),
+    out.push(h('p', { class: 'info-line' }, icon('shield'), h('span', {},
+      p.guarded
+        ? 'Kaliteyi oynatıcıdaki ⚙ menüsünden seç. Site açılmaz; çıkış linkleri ve açılır pencereler engelli. '
+        : 'Gevşek mod (bu site için hatırlanır): oynatıcı açılır pencere açabilir, ama uygulamayı siteye götüremez. ',
       p.guarded
         ? h('button', { class: 'link', type: 'button', onclick: () => setGuarded(p, false) }, 'Video açılmadıysa gevşek modu dene')
         : h('button', { class: 'link', type: 'button', onclick: () => setGuarded(p, true) }, 'Korumalı moda dön'))));
@@ -578,7 +778,7 @@ function playerOptions(p) {
 function renderPlayer() {
   const host = $('player');
   const p = ui.player;
-  if (!p) { host.hidden = true; host.replaceChildren(); document.body.classList.remove('locked'); return; }
+  if (!p) { host.hidden = true; host.replaceChildren(); return; }
   const v = p.current;
   const meta = [];
   if (v.views > 0) meta.push(h('span', {}, icon('eye'), `${compact(v.views)} izlenme`));
@@ -588,34 +788,56 @@ function renderPlayer() {
   const fav = store.isFavorite(p.video);
 
   host.hidden = false;
-  document.body.classList.add('locked');
+  // Oynatıcı çerçevesi yalnızca gerçekten değiştiğinde yeniden kurulur (favori vb. videoyu baştan başlatmaz).
   const key = [p.status, p.current.id, p.source?.embed || '', p.source?.videos ? p.variant : '', p.guarded, p.error || ''].join('|');
-  const oldFrame = host.querySelector(':scope > .frame');
+  const oldFrame = host.querySelector('.stage > .frame');
   const frame = oldFrame && oldFrame.dataset.key === key ? oldFrame : playerFrame(p);
   frame.dataset.key = key;
+  const favBtn = h('button', { class: 'btn sm fav-btn', type: 'button', 'aria-label': 'Favori', 'aria-pressed': fav ? 'true' : 'false',
+    onclick: (e) => {
+      const btn = e.currentTarget;
+      const added = toggleFavorite(p.video, null);
+      btn.setAttribute('aria-pressed', added ? 'true' : 'false');
+      btn.replaceChildren(...nodes([icon('heart', added ? 'fill' : ''), added ? 'Favorilerde' : 'Favorilere ekle']));
+      btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop');
+    } }, icon('heart', fav ? 'fill' : ''), fav ? 'Favorilerde' : 'Favorilere ekle');
+
   host.replaceChildren(...nodes([
-    h('div', { class: 'sheet-top' },
-      h('button', { class: 'icon', type: 'button', 'aria-label': 'Kapat', onclick: closePlayer }, icon('back')),
-      h('span', { class: 't grow' }, providerName(v.providerID)),
-      h('button', { class: `icon ${fav ? 'on' : ''}`, type: 'button', 'aria-label': 'Favori', 'aria-pressed': fav ? 'true' : 'false',
-        onclick: () => { store.toggleFavorite(p.video); renderPlayer(); } }, icon('heart', fav ? 'fill' : ''))),
-    frame,
-    h('div', { class: 'sheet-body' },
-      h('h1', {}, v.title),
-      meta.length ? h('div', { class: 'meta-row' }, meta) : null,
-      playerOptions(p),
-      p.sources.length > 1 && h('div', { class: 'option-group' }, h('small', {}, `Kaynak · ${p.sources.length} sitede var`),
-        h('div', { class: 'row-chips', role: 'radiogroup', 'aria-label': 'Kaynak' },
-          p.sources.map((s) => chip(providerName(s.providerID), s === p.current, () => { if (s !== p.current) { saveProgressOf(p); p.current = s; loadPlayback(); } }, 'source-opt')))),
-      (v.tags || []).length > 0 && h('div', { class: 'tags' }, v.tags.slice(0, 25).map((t) => h('span', {}, t))))]));
+    h('div', { class: 'player-top' },
+      // Görünen ad ile erişilebilir ad aynı ("Geri"); testler data-close ile bulur.
+      h('button', { class: 'back', type: 'button', 'data-close': '', title: 'Geri (Esc)', onclick: closePlayer }, icon('back'), 'Geri')),
+    h('div', { class: 'player-layout' },
+      h('div', { class: 'stage' }, frame),
+      h('div', { class: 'details' },
+        h('span', { class: 'kicker' }, providerName(v.providerID), p.sources.length > 1 ? ` · ${p.sources.length} kaynak` : ''),
+        h('h1', {}, v.title),
+        meta.length ? h('div', { class: 'meta-row' }, meta) : null,
+        h('div', { class: 'actions-row' }, favBtn),
+        playerOptions(p),
+        p.sources.length > 1 && h('div', { class: 'option-group' }, h('h3', {}, `Kaynak · ${p.sources.length} sitede var`),
+          h('div', { class: 'wrap-chips', role: 'group', 'aria-label': 'Kaynak' },
+            p.sources.map((s) => chip(providerName(s.providerID), s === p.current, () => { if (s !== p.current) { saveProgressOf(p); p.current = s; loadPlayback(); } }, 'source-opt')))),
+        (v.tags || []).length > 0 && h('div', { class: 'tags' }, v.tags.slice(0, 25).map((t) => h('span', {}, t)))))]));
 }
 
 function closePlayer() {
   saveProgressOf(ui.player);
   ui.player = null;
   renderPlayer();
+  syncInert();
   redrawGrid();
+  // Odağı videoyu açan karta geri ver (yeniden çizildiyse aynı kimlikli karta).
+  const id = playerOpener?.closest('.card')?.querySelector('.fav-toggle')?.dataset.id;
+  const target = id && [...document.querySelectorAll('.fav-toggle[data-id]')].find((b) => b.dataset.id === id)?.closest('.card')?.querySelector('.card-open');
+  target?.focus({ preventScroll: true });
+  playerOpener = null;
 }
+
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (ui.sheet) closeSheet();
+  else if (ui.player) closePlayer();
+});
 
 // ---------------------------------------------------------------- açılış
 
@@ -629,8 +851,12 @@ function renderAgeGate() {
 
 async function start() {
   if (!store.settings.ageConfirmed) return renderAgeGate();
-  $('app').replaceChildren(h('main', { id: 'main' }), h('nav', { id: 'tabs', class: 'tabbar', 'aria-label': 'Sekmeler' }),
-    h('section', { id: 'player', class: 'sheet', hidden: true, 'aria-label': 'Oynatıcı' }));
+  $('app').replaceChildren(
+    h('header', { id: 'top', class: 'topbar' }),
+    h('main', { id: 'main', tabindex: '-1' }),
+    h('section', { id: 'player', class: 'player', hidden: true, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Oynatıcı' }),
+    h('div', { id: 'sheet', hidden: true }),
+    h('div', { id: 'toasts', class: 'toasts', 'aria-live': 'polite' }));
   renderMain();
   await detectRelay();
   browser.refresh();

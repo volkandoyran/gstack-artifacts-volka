@@ -1,6 +1,6 @@
 // Uygulama kabuğunu önbelleğe alır (çevrimdışı açılış ve hızlı başlatma için).
 // Yalnızca kendi dosyalarımız önbelleğe girer; sitelere giden istekler ve aracı (r) asla.
-const CACHE = 'vitrin-kabuk-v3';
+const CACHE = 'vitrin-kabuk-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'apple-touch-icon.png',
   'core/text.js', 'core/safety.js', 'core/dedupe.js', 'core/catalog.js', 'core/net.js', 'core/providers.js',
   'core/planner.js', 'core/scheduler.js', 'core/store.js', 'core/browse.js'];
