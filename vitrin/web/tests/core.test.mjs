@@ -523,3 +523,60 @@ test('asılı kalan (engelli) bir kaynak aramayı kilitlemez: süre aşımı, di
   assert.ok(seenPending.some((p) => p.includes('Hang') && !p.includes('Fine')), 'biten kaynak listeden çıkar, bekleyen görünür');
   assert.deepEqual(browser.state.pending, []);
 });
+
+test('yedekleme: dışa aktar / geri yükle; zararlı ya da bozuk alanlar ayıklanır', async () => {
+  const { cleanVideo } = await import('../site/core/store.js');
+  const a = createStore(memoryStorage());
+  const fav = v('xvideos', '1', 'Bir video', 600, { embedURL: 'https://www.xvideos.com/embedframe/1', thumbnail: 'https://img.example/1.jpg' });
+  a.toggleFavorite(fav);
+  a.saveProgress(fav, 120, 600);
+  a.markWatched(fav);
+  a.addSearch('ofis');
+  a.update({ dedupeLevel: 2, hideWatched: true, ageConfirmed: true });
+  const backup = JSON.parse(JSON.stringify(a.exportData()));
+  assert.equal(backup.app, 'vitrin');
+  assert.equal(backup.settings.ageConfirmed, undefined, 'yaş onayı yedeğe girmez');
+
+  const b = createStore(memoryStorage());
+  const added = b.importData(backup);
+  assert.deepEqual(added, { favorites: 1, recent: 1, history: 1, searches: 1 });
+  assert.equal(b.favorites[0].id, 'xvideos:1');
+  assert.equal(b.resumePosition(fav), 120);
+  assert.ok(b.isWatched(fav));
+  assert.equal(b.settings.dedupeLevel, 2);
+  assert.equal(b.settings.ageConfirmed, false, 'geri yükleme yaş kapısını atlatmaz');
+  assert.deepEqual(b.importData(backup), { favorites: 0, recent: 0, history: 0, searches: 0 }, 'ikinci kez yüklemek kopya oluşturmaz');
+
+  // Zararlı içerik: javascript: adresleri, yanlış türler, bilinmeyen ayarlar, yanlış site kimliği
+  const evil = { app: 'vitrin', version: 1,
+    favorites: [{ providerID: 'x', remoteID: '2', title: 't', embedURL: 'javascript:alert(1)', thumbnail: 'data:text/html,x', pageURL: 'https://u:p@a.example/' },
+      { providerID: '<img>', remoteID: '3', title: 't' }, 'metin', null],
+    settings: { dedupeLevel: 9, relayURL: 'http://evil.example/r', ageConfirmed: true, __proto__x: 1,
+      customSites: [{ id: 'wp-baska.com', name: 'X', baseURL: 'https://gercek.example/', lang: 'tr' }, { baseURL: 'javascript:1', lang: 'tr' }] },
+    history: ['id:x:9', 'kotu', 7] };
+  const c = createStore(memoryStorage());
+  c.importData(evil);
+  assert.equal(c.favorites.length, 1);
+  assert.equal(c.favorites[0].embedURL, null);
+  assert.equal(c.favorites[0].thumbnail, null);
+  assert.equal(c.favorites[0].pageURL, null, 'kimlik bilgili adres alınmaz');
+  assert.equal(c.settings.dedupeLevel, 1);
+  assert.equal(c.settings.relayURL, '', 'aracı adresi yalnızca https');
+  assert.equal(c.settings.ageConfirmed, false);
+  assert.deepEqual(c.settings.customSites, [{ id: 'wp-gercek.example', name: 'X', baseURL: 'https://gercek.example', lang: 'tr' }], 'site kimliği adresten yeniden hesaplanır');
+  assert.equal(c.watchedCount, 1);
+  assert.throws(() => c.importData({ app: 'baska' }), /Vitrin yedeği değil/);
+  assert.equal(cleanVideo({ providerID: 'a', remoteID: '', title: 'x' }), null);
+});
+
+test('geçmişi temizleme geri alınabilir', () => {
+  const store = createStore(memoryStorage());
+  const a = v('xvideos', '1', 'Bir video', 600);
+  store.markWatched(a); store.saveProgress(a, 100, 600);
+  const snap = store.historySnapshot();
+  store.clearHistory();
+  assert.equal(store.watchedCount, 0);
+  store.restoreHistory(snap);
+  assert.equal(store.watchedCount, 1);
+  assert.equal(store.resumePosition(a), 100);
+});
