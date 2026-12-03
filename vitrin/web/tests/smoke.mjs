@@ -258,6 +258,7 @@ try {
   // İnternet kesilir: kayıtlı videolar ve kapakları görünür, arama/oynatma anlaşılır mesaj verir
   await t.context.setOffline(true);
   await pg.waitForSelector('.net-pill');
+  assert.equal(await pg.$('[aria-label^="Kaynak durumu"]'), null, 'çevrimdışıyken yanıltıcı kaynak durumu gösterilmez');
   await pg.waitForFunction(() => { const i = document.querySelector('#grid img'); return i && i.src.includes('/img?u=') && i.complete && i.naturalWidth > 0; });
   await pg.click('#grid .card-open');
   await pg.waitForSelector('#player .frame.center');

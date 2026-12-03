@@ -278,7 +278,8 @@ function renderTop() {
       : h('button', { class: 'back', type: 'button', 'aria-label': 'Keşfet', onclick: () => switchView('browse') }, icon('back'), 'Keşfet'),
     h('nav', { class: 'nav', 'aria-label': 'Sayfalar' },
       ui.offline && h('span', { class: 'net-pill', role: 'status', title: 'İnternet bağlantısı yok' }, icon('offline', 'sm'), 'Çevrimdışı'),
-      ui.view === 'browse' && h('button', { class: 'icon-btn', type: 'button', title: 'Kaynak durumu',
+      // Çevrimdışıyken kaynak durumu gösterilmez (yeşil nokta yanıltırdı; "Çevrimdışı" etiketi yeter).
+      ui.view === 'browse' && !ui.offline && h('button', { class: 'icon-btn', type: 'button', title: 'Kaynak durumu',
         'aria-label': `Kaynak durumu${S.loading ? ': aranıyor' : bad ? `: ${bad} kaynak sorunlu` : ''}`, onclick: () => openSheet('health') },
       icon('activity'), h('span', { class: `status-dot ${S.loading && S.pending.length ? 'wait' : bad ? 'bad' : ''}`, 'aria-hidden': 'true' })),
       !compactNow && [
