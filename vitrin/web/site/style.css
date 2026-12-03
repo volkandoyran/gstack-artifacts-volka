@@ -409,3 +409,21 @@ body.locked .tabbar { display: none; }
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
   .spinner, .status-dot.wait, .health-row .dot.wait { animation: spin 1.6s linear infinite !important; }
 }
+
+/* ================================================================ koleksiyonlar */
+.colbar { margin: var(--s2) 0 var(--s3); }
+.col-head { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; margin: 0 0 var(--s3); color: var(--text-2); font-size: var(--fs-sm); }
+.col-head strong { color: var(--text); font-weight: var(--fw-semi); }
+.collect-btn.on { background: var(--accent-soft); border-color: var(--accent-line); color: #ffd7da; }
+.collect-btn.on svg.i { color: var(--accent); }
+.name-form { display: flex; flex-direction: column; gap: var(--s2); width: 100%; }
+.name-row { display: flex; gap: var(--s2); }
+.name-row .field { flex: 1; min-width: 0; }
+.name-row .btn { flex: none; min-height: 48px; }
+.panel-foot .name-form .btn { flex: none; }
+.panel .group + .hint, .panel-body > .hint { color: var(--text-2); font-size: var(--fs-sm); }
+
+/* ================================================================ çevrimdışı */
+.net-pill { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; margin-right: var(--s1); border-radius: var(--r-full);
+  background: rgba(231, 169, 75, .14); border: 1px solid rgba(231, 169, 75, .35); color: #ffd9a0; font-size: var(--fs-xs); font-weight: var(--fw-semi); white-space: nowrap; }
+.net-pill svg.i { width: 14px; height: 14px; }

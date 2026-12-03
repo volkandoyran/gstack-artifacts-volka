@@ -52,6 +52,11 @@ export function createStore(storage) {
 
   const DEFAULTS = { ageConfirmed: false, dedupeLevel: 1, hideWatched: false, disabled: [], customSites: [], relayURL: '', unguarded: [] };
   const HISTORY_LIMIT = 4000, FAVORITE_LIMIT = 500, RECENT_LIMIT = 60, SEARCH_LIMIT = 8;
+  const COLLECTION_LIMIT = 50, COLLECTION_SIZE = 500, NAME_MAX = 40;
+  const cleanName = (x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
+  const sameName = (a, b) => a.toLocaleLowerCase('tr') === b.toLocaleLowerCase('tr');
+  const newId = () => `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const writeCollections = (list) => write('vitrin.collections', list);
 
   let history = read('vitrin.history', []);
   let historySet = new Set(history);
@@ -122,6 +127,62 @@ export function createStore(storage) {
       return i < 0;
     },
 
+    // ---------------------------------------------------------------- özel koleksiyonlar
+    // Kullanıcının adlandırdığı listeler: { id, name, videos: [video], createdAt }. Favoriler gibi
+    // videonun kendisi saklanır (çevrimdışı da görünsün diye). Bir video birden çok koleksiyonda olabilir.
+    get collections() { return read('vitrin.collections', []); },
+    collection(id) { return this.collections.find((c) => c.id === id) || null; },
+    /** Ad geçersizse ya da aynı adda koleksiyon varsa hata fırlatır. */
+    createCollection(name) {
+      const n = cleanName(name);
+      const list = this.collections;
+      if (!n) throw new Error('Koleksiyon adı boş olamaz.');
+      if (list.some((c) => sameName(c.name, n))) throw new Error('Bu adda bir koleksiyon zaten var.');
+      if (list.length >= COLLECTION_LIMIT) throw new Error(`En fazla ${COLLECTION_LIMIT} koleksiyon oluşturulabilir.`);
+      const col = { id: newId(), name: n, videos: [], createdAt: Date.now() };
+      writeCollections(list.concat([col]));
+      return col;
+    },
+    renameCollection(id, name) {
+      const n = cleanName(name);
+      if (!n) throw new Error('Koleksiyon adı boş olamaz.');
+      if (this.collections.some((c) => c.id !== id && sameName(c.name, n))) throw new Error('Bu adda bir koleksiyon zaten var.');
+      writeCollections(this.collections.map((c) => (c.id === id ? { ...c, name: n } : c)));
+    },
+    /** Siler; "Geri al" için { col, index } döner. */
+    deleteCollection(id) {
+      const list = this.collections;
+      const index = list.findIndex((c) => c.id === id);
+      if (index < 0) return null;
+      writeCollections(list.filter((c) => c.id !== id));
+      return { col: list[index], index };
+    },
+    restoreCollection(snap) {
+      if (!snap || this.collection(snap.col.id)) return;
+      const list = this.collections.slice();
+      list.splice(Math.min(snap.index, list.length), 0, snap.col);
+      writeCollections(list);
+    },
+    inCollection(id, v) { return !!this.collection(id)?.videos.some((x) => x.id === v.id); },
+    /** Videoyu koleksiyona ekler ya da çıkarır; eklendiyse true. */
+    toggleInCollection(id, v) {
+      let added = false;
+      writeCollections(this.collections.map((c) => {
+        if (c.id !== id) return c;
+        const has = c.videos.some((x) => x.id === v.id);
+        added = !has;
+        return { ...c, videos: has ? c.videos.filter((x) => x.id !== v.id) : [v].concat(c.videos).slice(0, COLLECTION_SIZE) };
+      }));
+      return added;
+    },
+    /** Favorilerde ya da herhangi bir koleksiyonda duran tüm videolar (tekil); çevrimdışı kapaklar için. */
+    get savedVideos() {
+      const out = new Map();
+      for (const v of this.favorites) out.set(v.id, v);
+      for (const c of this.collections) for (const v of c.videos) if (!out.has(v.id)) out.set(v.id, v);
+      return [...out.values()];
+    },
+
     // ---------------------------------------------------------------- yedekleme
     // iOS, uzun süre açılmayan ana ekran uygulamalarının verisini silebilir: favoriler, geçmiş,
     // aramalar ve ayarlar tek bir JSON dosyasına yedeklenip geri yüklenebilir.
@@ -129,14 +190,14 @@ export function createStore(storage) {
       const { ageConfirmed, ...settings } = this.settings;
       void ageConfirmed;   // yaş onayı yedeğe girmez: her cihazda ayrıca onaylanır
       return { app: 'vitrin', version: 1, exportedAt: new Date().toISOString(),
-        settings, favorites: this.favorites, recent: this.recent, history: history.slice(), searches: this.searches };
+        settings, favorites: this.favorites, collections: this.collections, recent: this.recent, history: history.slice(), searches: this.searches };
     },
 
     /** Yedeği mevcut verilerle birleştirir (listeler birleşir, ayarlar yedektekiyle değişir). Geçersizse hata fırlatır. */
     importData(data) {
       if (!data || typeof data !== 'object' || data.app !== 'vitrin' || data.version !== 1) throw new Error('Bu dosya bir Vitrin yedeği değil.');
       const arr = (x) => (Array.isArray(x) ? x : []);
-      const added = { favorites: 0, recent: 0, history: 0, searches: 0 };
+      const added = { favorites: 0, collections: 0, recent: 0, history: 0, searches: 0 };
 
       const favs = this.favorites.slice();
       const favIds = new Set(favs.map((f) => f.id));
@@ -144,6 +205,24 @@ export function createStore(storage) {
         if (v && !favIds.has(v.id)) { favs.push(v); favIds.add(v.id); added.favorites++; }
       }
       write('vitrin.favorites', favs.slice(0, FAVORITE_LIMIT));
+
+      // Koleksiyonlar ada göre birleşir: aynı adlı koleksiyona yalnızca eksik videolar eklenir.
+      const cols = this.collections.map((c) => ({ ...c, videos: c.videos.slice() }));
+      for (const x of arr(data.collections).slice(0, COLLECTION_LIMIT)) {
+        const name = x && typeof x.name === 'string' ? cleanName(x.name.slice(0, 200)) : '';
+        if (!name) continue;
+        let col = cols.find((c) => sameName(c.name, name));
+        if (!col) {
+          if (cols.length >= COLLECTION_LIMIT) continue;
+          col = { id: newId(), name, videos: [], createdAt: count(x.createdAt, 1e14) || Date.now() };
+          cols.push(col); added.collections++;
+        }
+        const ids = new Set(col.videos.map((v) => v.id));
+        for (const v of arr(x.videos).slice(0, COLLECTION_SIZE).map(cleanVideo)) {
+          if (v && !ids.has(v.id) && col.videos.length < COLLECTION_SIZE) { col.videos.push(v); ids.add(v.id); }
+        }
+      }
+      writeCollections(cols);
 
       const recent = this.recent.slice();
       const recentIds = new Set(recent.map((e) => e.video.id));

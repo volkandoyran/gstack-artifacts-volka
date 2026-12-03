@@ -106,8 +106,9 @@ export function startServer({ withRelay }) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-export async function openApp(browser, base, { width = 390, height = 844, mobile = true } = {}) {
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile });
+export async function openApp(browser, base, { width = 390, height = 844, mobile = true, serviceWorker = false } = {}) {
+  // Service worker yalnızca çevrimdışı senaryosunda açılır (diğerlerinde istekler doğrudan sahte ağa gider).
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile, serviceWorkers: serviceWorker ? 'allow' : 'block' });
   const page = await context.newPage();
   const problems = [];
   page.on('pageerror', (e) => problems.push(`sayfa hatası: ${e.message}`));

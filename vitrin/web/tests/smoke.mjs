@@ -197,7 +197,90 @@ try {
   await second.context.close();
   bare.close();
 
-  console.log('Uçtan uca deneme başarılı: 18+ kapısı, güvenlik filtresi, yinelenen birleştirme, iki dilli arama, korumalı oynatıcı, doğrudan akış + gömülüye düşme, kaynak değiştirme, favoriler, izlenenleri gizleme, profil, aracısız kip.');
+  // === 3) Özel koleksiyonlar ve çevrimdışı mod (service worker açık)
+  const third = await startServer({ withRelay: true });
+  const thirdBase = `http://127.0.0.1:${third.address().port}`;
+  const t = await openApp(browser, thirdBase, { serviceWorker: true });
+  const pg = t.page;
+  await pg.click('.gate .btn.primary');
+  await pg.waitForFunction(() => document.querySelectorAll('#grid .card').length >= 8 && !document.querySelector('.loading'));
+  await pg.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 15000 });
+
+  // Oynatıcıdan yeni koleksiyon oluştur + ekle
+  await pg.click('#grid .card:has-text("Sahil Boyunca")');
+  await pg.waitForSelector('#player iframe');
+  await pg.click('#player .collect-btn');
+  await pg.waitForSelector('#sheet .panel[data-kind=collect]');
+  assert.match(await pg.textContent('#sheet .panel-body'), /Henüz koleksiyonun yok/);
+  await pg.click('#sheet button:has-text("Oluştur ve ekle")');
+  assert.match(await pg.textContent('#sheet .err'), /boş olamaz/, 'boş ad reddedilir');
+  await pg.fill('#sheet input[name=name]', 'Hafta sonu');
+  await pg.press('#sheet input[name=name]', 'Enter');
+  await pg.waitForSelector('#sheet .panel-body input[type=checkbox]');
+  assert.equal(await pg.isChecked('#sheet .panel-body input[type=checkbox]'), true, 'video yeni koleksiyona eklendi');
+  await shot(pg, '6-koleksiyona-ekle.png');
+  await pg.click('#sheet [aria-label="Paneli kapat"]');
+  await pg.waitForSelector('#sheet .panel', { state: 'detached' });
+  assert.match(await pg.textContent('#player .collect-btn'), /Koleksiyonda · 1/);
+  await pg.click('#player [data-close]');
+
+  // Favoriler sayfasında koleksiyon şeridi: seç, adını değiştir, sil + geri al
+  await pg.click('#tabs [aria-label="Favoriler"]');
+  await pg.waitForSelector('.colbar');
+  await pg.click('.colbar .chip:has-text("Hafta sonu · 1")');
+  assert.equal((await titles(pg)).length, 1);
+  await pg.click('.col-head button:has-text("Adını değiştir")');
+  await pg.waitForSelector('#sheet .panel[data-kind=name]');
+  assert.equal(await pg.evaluate(() => document.activeElement?.name), 'name', 'ad alanı odakta');
+  await pg.fill('#sheet input[name=name]', 'Sonra izle');
+  await pg.click('#sheet button:has-text("Kaydet")');
+  await pg.waitForSelector('.colbar .chip.on:has-text("Sonra izle")');
+  await shot(pg, '7-koleksiyon.png');
+  await pg.click('.col-head button:has-text("Sil")');
+  await pg.waitForFunction(() => !document.querySelector('.colbar .col-chip'));
+  await pg.click('.toast button:has-text("Geri al")');
+  await pg.waitForSelector('.colbar .chip.on:has-text("Sonra izle · 1")');
+  await pg.click('.colbar .chip:has-text("Yeni koleksiyon")');
+  await pg.fill('#sheet input[name=name]', 'sonra İZLE');
+  await pg.press('#sheet input[name=name]', 'Enter');
+  assert.match(await pg.textContent('#sheet .err'), /zaten var/);
+  await pg.fill('#sheet input[name=name]', 'Boş liste');
+  await pg.press('#sheet input[name=name]', 'Enter');
+  await pg.waitForSelector('.colbar .chip.on:has-text("Boş liste · 0")');
+  assert.match(await pg.textContent('#main'), /Koleksiyon boş/);
+  await pg.click('.colbar .chip:has-text("Sonra izle")');
+
+  // Kayıtlı videonun kapağı service worker önbelleğine alınır
+  const coverCount = () => pg.evaluate(async () => (await (await caches.open('vitrin-kapak-v1')).keys()).length);
+  for (let i = 0; i < 60 && (await coverCount()) < 1; i++) await pg.waitForTimeout(250);
+  assert.equal(await coverCount(), 1, 'koleksiyondaki videonun kapağı önbellekte');
+
+  // İnternet kesilir: kayıtlı videolar ve kapakları görünür, arama/oynatma anlaşılır mesaj verir
+  await t.context.setOffline(true);
+  await pg.waitForSelector('.net-pill');
+  await pg.waitForFunction(() => { const i = document.querySelector('#grid img'); return i && i.src.includes('/img?u=') && i.complete && i.naturalWidth > 0; });
+  await pg.click('#grid .card-open');
+  await pg.waitForSelector('#player .frame.center');
+  assert.match(await pg.textContent('#player'), /İnternet bağlantısı yok/);
+  await pg.click('#player [data-close]');
+  await pg.reload();   // kabuk önbellekten açılır
+  await pg.waitForSelector('.empty:has-text("İnternet bağlantısı yok")');
+  await shot(pg, '8-cevrimdisi.png');
+  await pg.click('#tabs [aria-label="Favoriler"]');
+  await pg.click('.colbar .chip:has-text("Sonra izle")');
+  await pg.waitForFunction(() => { const i = document.querySelector('#grid img'); return i && i.complete && i.naturalWidth > 0; });
+
+  // Bağlantı geri gelince arama kendiliğinden yenilenir
+  await t.context.setOffline(false);
+  await pg.waitForSelector('.toast:has-text("Bağlantı geri geldi")');
+  await pg.waitForFunction(() => !document.querySelector('.net-pill'));
+  await pg.click('#tabs [aria-label="Keşfet"]');
+  await pg.waitForFunction(() => document.querySelectorAll('#grid .card').length >= 8 && !document.querySelector('.loading'));
+  assert.deepEqual(t.problems, [], t.problems.join('\n'));
+  await t.context.close();
+  third.close();
+
+  console.log('Uçtan uca deneme başarılı: 18+ kapısı, güvenlik filtresi, yinelenen birleştirme, iki dilli arama, korumalı oynatıcı, doğrudan akış + gömülüye düşme, kaynak değiştirme, favoriler, izlenenleri gizleme, profil, aracısız kip, özel koleksiyonlar, çevrimdışı mod.');
 } catch (e) {
   failed = true;
   console.error('DENEME BAŞARISIZ:\n', e);

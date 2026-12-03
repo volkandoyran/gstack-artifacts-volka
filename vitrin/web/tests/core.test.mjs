@@ -539,13 +539,13 @@ test('yedekleme: dışa aktar / geri yükle; zararlı ya da bozuk alanlar ayıkl
 
   const b = createStore(memoryStorage());
   const added = b.importData(backup);
-  assert.deepEqual(added, { favorites: 1, recent: 1, history: 1, searches: 1 });
+  assert.deepEqual(added, { favorites: 1, collections: 0, recent: 1, history: 1, searches: 1 });
   assert.equal(b.favorites[0].id, 'xvideos:1');
   assert.equal(b.resumePosition(fav), 120);
   assert.ok(b.isWatched(fav));
   assert.equal(b.settings.dedupeLevel, 2);
   assert.equal(b.settings.ageConfirmed, false, 'geri yükleme yaş kapısını atlatmaz');
-  assert.deepEqual(b.importData(backup), { favorites: 0, recent: 0, history: 0, searches: 0 }, 'ikinci kez yüklemek kopya oluşturmaz');
+  assert.deepEqual(b.importData(backup), { favorites: 0, collections: 0, recent: 0, history: 0, searches: 0 }, 'ikinci kez yüklemek kopya oluşturmaz');
 
   // Zararlı içerik: javascript: adresleri, yanlış türler, bilinmeyen ayarlar, yanlış site kimliği
   const evil = { app: 'vitrin', version: 1,
@@ -579,4 +579,49 @@ test('geçmişi temizleme geri alınabilir', () => {
   store.restoreHistory(snap);
   assert.equal(store.watchedCount, 1);
   assert.equal(store.resumePosition(a), 100);
+});
+
+test('özel koleksiyonlar: oluştur, ekle/çıkar, yeniden adlandır, sil + geri al, yedekle', () => {
+  const storage = memoryStorage();
+  const store = createStore(storage);
+  const a = v('xvideos', '1', 'Sahilde yürüyüş', 300), b = v('pornhub', '2', 'Ofiste gün', 600);
+  const col = store.createCollection('  Hafta   sonu ');
+  assert.equal(col.name, 'Hafta sonu', 'boşluklar sadeleşir');
+  assert.throws(() => store.createCollection('hafta SONU'), /zaten var/);
+  assert.throws(() => store.createCollection('   '), /boş olamaz/);
+  assert.equal(store.toggleInCollection(col.id, a), true);
+  assert.equal(store.toggleInCollection(col.id, b), true);
+  assert.ok(createStore(storage).inCollection(col.id, a), 'cihazda kalıcı');
+  assert.deepEqual(store.collection(col.id).videos.map((x) => x.id), ['pornhub:2', 'xvideos:1'], 'en yeni başta');
+  assert.equal(store.toggleInCollection(col.id, a), false);
+  assert.ok(!store.inCollection(col.id, a));
+
+  const other = store.createCollection('Diğer');
+  assert.throws(() => store.renameCollection(other.id, 'Hafta sonu'), /zaten var/);
+  store.renameCollection(other.id, 'Sonra izle');
+  assert.equal(store.collection(other.id).name, 'Sonra izle');
+
+  store.toggleFavorite(b);
+  store.toggleInCollection(other.id, a);
+  assert.deepEqual(store.savedVideos.map((x) => x.id).sort(), ['pornhub:2', 'xvideos:1'], 'favori + koleksiyon, tekil');
+
+  const snap = store.deleteCollection(col.id);
+  assert.deepEqual(store.collections.map((c) => c.name), ['Sonra izle']);
+  store.restoreCollection(snap);
+  assert.deepEqual(store.collections.map((c) => c.name), ['Hafta sonu', 'Sonra izle'], 'geri alınca aynı yerine döner');
+
+  // Yedek: ada göre birleşir, zararlı adresler ayıklanır
+  const backup = JSON.parse(JSON.stringify(store.exportData()));
+  backup.collections[0].videos.push({ providerID: 'eporner', remoteID: 'e9', title: 'Yedekten', embedURL: 'javascript:alert(1)' });
+  backup.collections.push({ name: 'x'.repeat(300), videos: 'bozuk' }, { name: 42 }, null);
+  const other2 = createStore(memoryStorage());
+  other2.createCollection('HAFTA SONU');
+  const added = other2.importData(backup);
+  assert.equal(added.collections, 2, 'yalnızca yeni adlar sayılır');
+  const ws = other2.collections.find((c) => c.name === 'HAFTA SONU');
+  assert.deepEqual(ws.videos.map((x) => x.id), ['pornhub:2', 'eporner:e9']);
+  assert.equal(ws.videos[1].embedURL, null);
+  assert.equal(other2.collections.find((c) => c.name.startsWith('xxx')).name.length, 40, 'ad kısaltılır');
+  assert.equal(other2.importData(backup).collections, 0, 'ikinci kez yüklemek kopya oluşturmaz');
+  assert.equal(other2.collections.find((c) => c.name === 'HAFTA SONU').videos.length, 2);
 });

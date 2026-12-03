@@ -1,6 +1,6 @@
 // Vitrin web sürümü — arayüz. Sitelerden gelen metinler yalnızca textContent ile yazılır (HTML olarak değil).
-// Ekranlar: Keşfet (ana sayfa), Favoriler, Geçmiş, Ayarlar, oynatıcı ve alt paneller (filtre, sıralama,
-// kaynak durumu). Görsel dil style.css'teki tasarım sisteminden gelir.
+// Ekranlar: Keşfet (ana sayfa), Favoriler (ve özel koleksiyonlar), Geçmiş, Ayarlar, oynatıcı ve alt paneller
+// (filtre, sıralama, kaynak durumu, koleksiyon). İnternet yokken kayıtlı videolar ve kapakları açılır. Görsel dil style.css'teki tasarım sisteminden gelir.
 import { CATEGORIES, SORTS } from './core/catalog.js';
 import { DEDUPE_LEVELS } from './core/dedupe.js';
 import { createNet, describeError } from './core/net.js';
@@ -17,7 +17,7 @@ const browser = createBrowser({ net, store, getProviders, onChange: () => {
   if (ui.sheet?.kind === 'health') renderSheet();
 } });
 const S = browser.state;
-const ui = { view: 'browse', player: null, sheet: null, relayStatus: 'aranıyor…' };
+const ui = { view: 'browse', player: null, sheet: null, relayStatus: 'aranıyor…', collection: null, offline: navigator.onLine === false };
 
 // ---------------------------------------------------------------- küçük DOM yardımcıları
 
@@ -65,6 +65,11 @@ const ICONS = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
   activity: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  offline: '<path d="m3 3 18 18M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 4.3-2.6M19 12.9a10 10 0 0 0-2-1.5M2 8.8a15 15 0 0 1 4-2.6M22 8.8A15 15 0 0 0 11.6 5M12 20h.01"/>',
 };
 function icon(name, extra = '') {
   if (!ICONS[name]) throw new Error(`Tanımsız simge: ${name}`);   // eksik simge sessizce boş kalmasın
@@ -91,6 +96,13 @@ function toast(message, { action = null, onAction = null, kind = 'ok', ms = 3600
 async function detectRelay() {
   const custom = store.settings.relayURL.trim().replace(/\/+$/, '');
   const candidates = custom ? [custom] : [new URL('r', location.href).href.replace(/\/+$/, '')];
+  if (ui.offline) {
+    // İnternet yokken denenemez: kayıtlı kapaklar (önbellekteki /img) bulunabilsin diye adres
+    // geçici olarak varsayılır; bağlantı gelince yeniden denetlenir.
+    net.relayBase = candidates[0];
+    ui.relayStatus = 'çevrimdışı';
+    return;
+  }
   for (const base of candidates) {
     try {
       const res = await fetch(`${base}?ping=1`, { credentials: 'omit' });
@@ -130,11 +142,13 @@ function installBanner() {
 
 /** Video kapağı: önce doğrudan yüklenir; görsel sunucusu erişilemezse aracı üzerinden yeniden denenir. */
 function thumbImage(url) {
-  const img = h('img', { src: net.asset(url), alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+  // Çevrimdışıyken kapak, uygulamanın önbelleğindeki kopyadan (aracı adresi) istenir.
+  const offlineCopy = ui.offline ? net.imageProxyURL(url) : null;
+  const img = h('img', { src: offlineCopy || net.asset(url), alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
   img.addEventListener('load', () => img.classList.add('ready'));
   img.addEventListener('error', () => {
     const proxied = net.imageProxyURL(url);
-    if (proxied && img.dataset.proxied !== '1') { img.dataset.proxied = '1'; img.src = proxied; }
+    if (proxied && !offlineCopy && img.dataset.proxied !== '1') { img.dataset.proxied = '1'; img.src = proxied; }
     else img.replaceWith(h('span', { class: 'ph' }, icon('film')));
   });
   return img;
@@ -263,6 +277,7 @@ function renderTop() {
         h('span', { class: 'brand-mark' }, icon('play')), h('span', { class: 'brand-name' }, 'Vitrin'))
       : h('button', { class: 'back', type: 'button', 'aria-label': 'Keşfet', onclick: () => switchView('browse') }, icon('back'), 'Keşfet'),
     h('nav', { class: 'nav', 'aria-label': 'Sayfalar' },
+      ui.offline && h('span', { class: 'net-pill', role: 'status', title: 'İnternet bağlantısı yok' }, icon('offline', 'sm'), 'Çevrimdışı'),
       ui.view === 'browse' && h('button', { class: 'icon-btn', type: 'button', title: 'Kaynak durumu',
         'aria-label': `Kaynak durumu${S.loading ? ': aranıyor' : bad ? `: ${bad} kaynak sorunlu` : ''}`, onclick: () => openSheet('health') },
       icon('activity'), h('span', { class: `status-dot ${S.loading && S.pending.length ? 'wait' : bad ? 'bad' : ''}`, 'aria-hidden': 'true' })),
@@ -271,6 +286,7 @@ function renderTop() {
         navBtn('favorites', 'Favoriler', 'heart', favCount > 0 && ui.view !== 'favorites' ? h('span', { class: 'count', 'aria-hidden': 'true' }, String(Math.min(favCount, 99))) : null),
         navBtn('settings', 'Ayarlar', 'gear')])));
   renderTabs();
+  syncSavedCovers();
 }
 
 addEventListener('scroll', () => $('top')?.classList.toggle('scrolled', scrollY > 4), { passive: true });
@@ -360,7 +376,10 @@ function browseHead() {
 function browseFoot() {
   const list = S.videos;
   let body = null;
-  if (S.loading && !list.length) body = skeletons();
+  if (ui.offline && !list.length) {
+    body = emptyState('offline', 'İnternet bağlantısı yok', 'Arama için internet gerekir. Favorilerin, koleksiyonların ve geçmişin çevrimdışı da açılır.',
+      h('button', { class: 'btn primary', type: 'button', onclick: () => switchView('favorites') }, 'Favorilere git'));
+  } else if (S.loading && !list.length) body = skeletons();
   else if (S.loading) body = h('div', { class: 'loading-more loading', role: 'status', 'aria-label': 'Yükleniyor' }, h('span', { class: 'spinner' }));
   else if (!list.length) {
     const actions = [];
@@ -399,7 +418,7 @@ function renderBrowse(root) {
 }
 
 const scrollWatcher = new IntersectionObserver((entries) => {
-  if (entries.some((e) => e.isIntersecting) && S.videos.length && !S.loading && ui.view === 'browse') browser.loadMore();
+  if (entries.some((e) => e.isIntersecting) && S.videos.length && !S.loading && !ui.offline && ui.view === 'browse') browser.loadMore();
 }, { rootMargin: '800px' });
 
 // ---------------------------------------------------------------- Favoriler ve Geçmiş
@@ -409,11 +428,35 @@ function pageHead(title, count = null) {
 }
 
 function renderFavorites(root) {
-  const list = store.favorites;
-  const foot = h('div', { id: 'foot' }, !list.length && emptyState('heart', 'Henüz favori yok',
-    'Bir videonun kapağındaki ya da oynatıcıdaki kalp simgesine dokunarak buraya ekleyebilirsin.',
-    h('button', { class: 'btn primary', type: 'button', onclick: () => switchView('browse') }, 'Keşfete git')));
-  renderGrid(root, pageHead('Favoriler', list.length || null), list, foot);
+  const col = ui.collection ? store.collection(ui.collection) : null;
+  if (!col) ui.collection = null;
+  const list = col ? col.videos : store.favorites;
+  const pick = (id) => { if (ui.collection !== id) { ui.collection = id; renderMain(); } };
+  const head = h('div', { id: 'head' },
+    h('div', { class: 'page-head' }, h('h1', {}, 'Favoriler'), store.favorites.length > 0 && h('span', { class: 'count' }, String(store.favorites.length))),
+    h('div', { class: 'colbar' }, h('div', { class: 'chips', role: 'group', 'aria-label': 'Koleksiyonlar' },
+      chip('Tüm favoriler', !col, () => pick(null)),
+      store.collections.map((c) => chip(`${c.name} · ${c.videos.length}`, col?.id === c.id, () => pick(c.id), 'col-chip')),
+      h('button', { class: 'chip ghost', type: 'button', onclick: () => openSheet('name') }, icon('plus', 'sm'), 'Yeni koleksiyon'))),
+    col && h('div', { class: 'col-head' },
+      h('p', { class: 'grow' }, h('strong', {}, col.name), ` · ${col.videos.length} video`),
+      h('button', { class: 'btn sm ghost', type: 'button', onclick: () => openSheet('name', { renameID: col.id }) }, icon('edit', 'sm'), 'Adını değiştir'),
+      h('button', { class: 'btn sm ghost danger', type: 'button', onclick: () => deleteCollectionWithUndo(col) }, icon('trash', 'sm'), 'Sil')));
+  const empty = col
+    ? emptyState('folder', 'Koleksiyon boş', 'Bir videoyu açıp “Koleksiyona ekle”ye dokunarak buraya ekleyebilirsin.',
+      h('button', { class: 'btn primary', type: 'button', onclick: () => switchView('browse') }, 'Keşfete git'))
+    : emptyState('heart', 'Henüz favori yok', 'Bir videonun kapağındaki ya da oynatıcıdaki kalp simgesine dokunarak buraya ekleyebilirsin.',
+      h('button', { class: 'btn primary', type: 'button', onclick: () => switchView('browse') }, 'Keşfete git'));
+  renderGrid(root, head, list, h('div', { id: 'foot' }, !list.length && empty));
+  // Seçili koleksiyon şeritte görünür kalsın.
+  root.querySelector('.colbar .chip.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+/** Koleksiyonu siler; birkaç saniye "Geri al" ile aynen geri getirilebilir. */
+function deleteCollectionWithUndo(col) {
+  const snap = store.deleteCollection(col.id);
+  ui.collection = null; renderMain();
+  toast(`“${col.name}” silindi`, { action: 'Geri al', ms: 6000, onAction: () => { store.restoreCollection(snap); ui.collection = col.id; renderMain(); } });
 }
 
 function renderHistory(root) {
@@ -541,7 +584,7 @@ function renderSettings(root) {
         h('a', { class: 'btn sm', href: 'vitrin.mobileconfig' }, 'Kur'))),
 
     group('Yedekleme',
-      h('div', { class: 'row' }, h('span', { class: 'text' }, h('span', {}, 'Verilerini yedekle'), h('small', {}, 'Favoriler, geçmiş, aramalar ve ayarlar tek dosyada (JSON)')),
+      h('div', { class: 'row' }, h('span', { class: 'text' }, h('span', {}, 'Verilerini yedekle'), h('small', {}, 'Favoriler, koleksiyonlar, geçmiş, aramalar ve ayarlar tek dosyada (JSON)')),
         h('button', { class: 'btn sm', type: 'button', onclick: downloadBackup }, 'İndir')),
       h('label', { class: 'row' }, h('span', { class: 'text' }, h('span', {}, 'Yedekten geri yükle'), h('small', {}, 'Mevcut verilerle birleştirilir; hiçbir şey silinmez')),
         h('span', { class: 'btn sm', 'aria-hidden': 'true' }, 'Dosya seç'),
@@ -551,7 +594,7 @@ function renderSettings(root) {
     group('Gizlilik ve güvenlik',
       h('div', { class: 'row' }, icon('shield'), h('span', { class: 'text' }, h('span', {}, 'Güvenlik filtresi'), h('small', {}, 'Reşit olmayanları çağrıştıran içerikler her zaman filtrelenir; kapatılamaz.'))),
       h('div', { class: 'row' }, icon('layers'), h('span', { class: 'text' }, h('span', {}, 'DNS ve VPN'), h('small', {}, 'Telefonun DNS ve VPN ayarları olduğu gibi kullanılır.'))),
-      h('div', { class: 'row' }, icon('info'), h('span', { class: 'text' }, h('span', {}, 'Veriler'), h('small', {}, 'Geçmiş, favoriler ve aramalar yalnızca bu cihazda saklanır.')))),
+      h('div', { class: 'row' }, icon('info'), h('span', { class: 'text' }, h('span', {}, 'Veriler'), h('small', {}, 'Geçmiş, favoriler, koleksiyonlar ve aramalar yalnızca bu cihazda saklanır.')))),
   ];
 
   root.replaceChildren(h('div', { class: 'wrap settings-wrap', id: 'settings' },
@@ -597,7 +640,7 @@ async function restoreBackup(input) {
   try {
     const added = store.importData(JSON.parse(await file.text()));
     renderMain();
-    toast(`Yedek yüklendi: ${added.favorites} favori, ${added.history} izlenen video eklendi`);
+    toast(`Yedek yüklendi: ${added.favorites} favori, ${added.collections} koleksiyon, ${added.history} izlenen video eklendi`);
   } catch (e) {
     toast(e instanceof SyntaxError ? 'Dosya okunamadı: geçerli bir yedek değil.' : e.message, { kind: 'warn' });
   }
@@ -641,15 +684,16 @@ function syncInert() {
 
 // ---------------------------------------------------------------- alt paneller (filtre, sıralama, kaynak durumu)
 
-function openSheet(kind) {
+function openSheet(kind, extra = {}) {
   if (ui.sheet) return;
   pushLayer('sheet');
   const returnFocus = document.activeElement;
-  ui.sheet = { kind, returnFocus,
+  ui.sheet = { kind, returnFocus, ...extra,
     draft: kind === 'filters' ? { selected: new Set(S.selected), combine: S.combine, sort: S.sort } : null };
   renderSheet();
   syncInert();
-  $('sheet').querySelector('.panel button, .panel [tabindex]')?.focus();
+  const panel = $('sheet');
+  (kind === 'name' ? panel.querySelector('input[name=name]') : panel.querySelector('.panel button, .panel [tabindex]'))?.focus();
 }
 
 function closeSheet(fromHistory = false) {
@@ -659,6 +703,7 @@ function closeSheet(fromHistory = false) {
   ui.sheet = null;
   renderSheet();
   syncInert();
+  if (ui.player) renderPlayer();   // koleksiyon düğmesinin sayısı güncellensin (çerçeve yeniden kurulmaz)
   if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
 }
 
@@ -703,6 +748,36 @@ function renderSheet() {
     body = [h('div', { class: 'group', id: 'health' }, healthRows()),
       h('p', { class: 'foot tight' }, 'Yanıt vermeyen kaynak aramayı durdurmaz; 12 saniye sonra bırakılır. Sonuçlar 5 dakika önbellekte tutulur.')];
     footer = [h('button', { class: 'btn', type: 'button', onclick: () => browser.reload() }, icon('refresh'), 'Hepsini yeniden dene')];
+  } else if (sh.kind === 'collect') {
+    title = 'Koleksiyona ekle';
+    const cols = store.collections;
+    body = [
+      cols.length
+        ? h('div', { class: 'group' }, cols.map((c) => h('label', { class: 'row' }, icon('folder'),
+          h('span', { class: 'text' }, h('span', {}, c.name), h('small', { 'data-count': c.id }, `${c.videos.length} video`)),
+          h('span', { class: 'switch' }, h('input', { type: 'checkbox', role: 'switch', checked: store.inCollection(c.id, sh.video), 'aria-label': c.name,
+            onchange: (e) => {
+              store.toggleInCollection(c.id, sh.video);
+              e.target.closest('.row').querySelector('small').textContent = `${store.collection(c.id).videos.length} video`;
+              syncSavedCovers();
+            } }), h('span')))))
+        : h('p', { class: 'hint' }, 'Henüz koleksiyonun yok. Aşağıya bir ad yazıp ilkini oluştur; bu video içine eklenir.'),
+    ];
+    footer = [nameForm('Yeni koleksiyon adı', 'Oluştur ve ekle', (name) => {
+      const col = store.createCollection(name);
+      store.toggleInCollection(col.id, sh.video);
+      renderSheet(); syncSavedCovers();   // yeni satır açık anahtarla görünür; bildirim formun üstüne binmesin
+    })];
+  } else if (sh.kind === 'name') {
+    const col = sh.renameID ? store.collection(sh.renameID) : null;
+    title = col ? 'Koleksiyonun adını değiştir' : 'Yeni koleksiyon';
+    body = [nameForm('Koleksiyon adı', col ? 'Kaydet' : 'Oluştur', (name) => {
+      if (col) { store.renameCollection(col.id, name); closeSheet(); renderMain(); toast('Ad değiştirildi'); return; }
+      const created = store.createCollection(name);
+      ui.collection = created.id;
+      closeSheet(); renderMain();
+      toast(`“${created.name}” oluşturuldu`);
+    }, col?.name || '')];
   }
 
   // Aynı panel zaten açıksa yalnızca içerik değişir: açılış animasyonu tekrar oynamaz,
@@ -730,6 +805,18 @@ function renderSheet() {
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Paneli kapat', onclick: () => closeSheet() }, icon('x'))),
       h('div', { class: 'panel-body' }, body),
       footer && h('div', { class: 'panel-foot' }, footer)));
+}
+
+/** Koleksiyon adı formu: hata (boş ad, aynı ad) formun altında gösterilir, panel kapanmaz. */
+function nameForm(placeholder, submitLabel, onsubmit, value = '') {
+  return h('form', { class: 'name-form', onsubmit: (e) => {
+    e.preventDefault();
+    try { onsubmit(e.target.name.value); } catch (err) { e.target.querySelector('.err').textContent = err.message; }
+  } },
+  h('div', { class: 'name-row' },
+    h('input', { class: 'field', name: 'name', value, placeholder, maxlength: '40', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': placeholder }),
+    h('button', { class: 'btn primary', type: 'submit' }, submitLabel)),
+  h('p', { class: 'err', role: 'alert' }));
 }
 
 function sortList(value, onpick) {
@@ -781,6 +868,7 @@ async function loadPlayback() {
     resumeAt: store.resumePosition(p.video), seekTo: 0, guarded: !unguardedSites().includes(target.providerID) });
   renderPlayer();
   try {
+    if (ui.offline) throw new Error('İnternet bağlantısı yok. Bağlantı gelince “Tekrar dene”ye dokun.');
     const provider = getProviders().find((x) => x.id === target.providerID);
     if (!provider) throw new Error('Kaynak bulunamadı.');
     let source = await provider.playback(target, net);
@@ -973,12 +1061,18 @@ function renderPlayer() {
         h('span', { class: 'kicker' }, h('span', { lang: 'en' }, providerName(v.providerID)), p.sources.length > 1 ? ` · ${p.sources.length} kaynak` : ''),
         h('h1', {}, v.title),
         meta.length ? h('div', { class: 'meta-row' }, meta) : null,
-        h('div', { class: 'actions-row' }, favBtn),
+        h('div', { class: 'actions-row' }, favBtn, collectButton(p.video)),
         playerOptions(p),
         p.sources.length > 1 && h('div', { class: 'option-group' }, h('h3', {}, `Kaynak · ${p.sources.length} sitede var`),
           h('div', { class: 'wrap-chips', role: 'group', 'aria-label': 'Kaynak' },
             p.sources.map((s) => chip(providerName(s.providerID), s === p.current, () => { if (s !== p.current) { saveProgressOf(p); p.current = s; loadPlayback(); } }, 'source-opt')))),
         (v.tags || []).length > 0 && h('div', { class: 'tags' }, v.tags.slice(0, 25).map((t) => h('span', {}, t)))))]));
+}
+
+function collectButton(v) {
+  const n = store.collections.filter((c) => c.videos.some((x) => x.id === v.id)).length;
+  return h('button', { class: `btn sm collect-btn ${n ? 'on' : ''}`, type: 'button', 'aria-haspopup': 'dialog',
+    onclick: () => openSheet('collect', { video: v }) }, icon('folder', n ? 'fill' : ''), n ? `Koleksiyonda · ${n}` : 'Koleksiyona ekle');
 }
 
 function closePlayer(fromHistory = false) {
@@ -1007,6 +1101,44 @@ addEventListener('keydown', (e) => {
   else if (ui.player) closePlayer();
 });
 
+// ---------------------------------------------------------------- çevrimdışı mod
+// Uygulama kabuğu service worker önbelleğinden açılır. Favorilerdeki ve koleksiyonlardaki videoların
+// kapakları ayrıca önbelleğe alınır (sw.js, "kapaklar" iletisi): internet yokken de görünürler.
+
+let coversKey = null, coversTimer = 0;
+function syncSavedCovers() {
+  clearTimeout(coversTimer);
+  coversTimer = setTimeout(() => {
+    const sw = navigator.serviceWorker?.controller;
+    if (!sw || ui.offline || ui.relayStatus !== 'bağlı') return;
+    const urls = store.savedVideos.map((v) => v.thumbnail && net.imageProxyURL(v.thumbnail))
+      .filter((u) => u && new URL(u).origin === location.origin);
+    const key = urls.join('\n');
+    if (key === coversKey) return;
+    coversKey = key;
+    sw.postMessage({ type: 'kapaklar', urls });
+  }, 1500);
+}
+
+async function setOffline(offline) {
+  if (ui.offline === offline) return;
+  ui.offline = offline;
+  if (!$('main')) return;
+  if (offline) {
+    toast('İnternet bağlantısı yok. Kayıtlı videoların görünmeye devam eder.', { kind: 'warn', ms: 5000 });
+    redrawGrid();
+    return;
+  }
+  toast('Bağlantı geri geldi');
+  redrawGrid();
+  await detectRelay();
+  // Çevrimdışıyken sonuç gelmediyse (ya da kaynaklar bağlantı hatası verdiyse) arama yenilenir.
+  if (!S.videos.length || Object.keys(S.failures).length) browser.refresh();
+  else renderMain();
+}
+addEventListener('online', () => setOffline(false));
+addEventListener('offline', () => setOffline(true));
+
 // ---------------------------------------------------------------- açılış
 
 function renderAgeGate() {
@@ -1028,9 +1160,12 @@ async function start() {
     h('div', { id: 'toasts', class: 'toasts', 'aria-live': 'polite' }));
   renderMain();
   await detectRelay();
-  browser.refresh();
+  if (ui.offline) renderMain(); else browser.refresh();
 }
 
 addEventListener('pagehide', () => saveProgressOf(ui.player));
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener?.('controllerchange', () => { coversKey = null; syncSavedCovers(); });
+}
 start();
