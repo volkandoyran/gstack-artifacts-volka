@@ -26,7 +26,7 @@ async function measure(page) {
     const visible = (el) => {
       const r = el.getBoundingClientRect();
       const st = getComputedStyle(el);
-      return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && !el.closest('[hidden]') && !el.closest('[inert]');
+      return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && !el.closest('[hidden]') && !el.closest('[inert]') && !el.classList.contains('sr');
     };
     const label = (el) => (el.getAttribute('aria-label') || el.textContent || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
     // Görünür ekrandaki dokunma hedefleri (kaydırılan şeritlerin dışındakiler hariç)

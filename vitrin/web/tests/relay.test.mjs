@@ -426,6 +426,7 @@ test('uygulama sayfaları sıkı CSP ve çerçeveleme koruması ile sunulur; JSO
   const page = await worker.fetch(req('/'), env);
   const csp = page.headers.get('Content-Security-Policy');
   assert.match(csp, /script-src 'self'(;|$)/, 'satır içi / yabancı betik yok');
+  assert.match(csp, /style-src 'self'(;|$)/, 'satır içi stil izni yok (unsafe-inline kaldırıldı)');
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /object-src 'none'/);
   assert.equal(page.headers.get('X-Frame-Options'), 'DENY');

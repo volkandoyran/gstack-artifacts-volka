@@ -1,0 +1,22 @@
+/* IPA kurulum sayfası (CSP: satır içi stil yok). Renkler style.css tasarım sistemiyle aynı. */
+:root { --bg: #101216; --panel: #171b22; --panel2: #1d222b; --text: #f4f5f7; --muted: #9ba4b2; --accent: #f05a67; --line: rgba(255,255,255,.08); color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  padding: calc(env(safe-area-inset-top, 0px) + 20px) 16px 40px; }
+main { max-width: 620px; margin: 0 auto; }
+header { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
+header img { width: 64px; height: 64px; border-radius: 15px; }
+h1 { margin: 0; font-size: 1.5rem; }
+.muted { color: var(--muted); font-size: .9rem; margin: 2px 0 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin: 14px 0; }
+.card h2 { margin: 0 0 6px; font-size: 1.1rem; }
+.tag { display: inline-block; font-size: .72rem; font-weight: 700; background: var(--accent); color: #101216; border-radius: 999px; padding: 2px 8px; margin-left: 6px; vertical-align: 2px; }
+ol { margin: 8px 0 0; padding-left: 1.3em; }
+li { margin-bottom: 6px; }
+.btn { display: block; text-align: center; text-decoration: none; font-weight: 600; border-radius: 12px; padding: 13px 16px; margin: 10px 0 0;
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #101216; }
+code { background: var(--panel2); border-radius: 6px; padding: 2px 6px; font-size: .85rem; word-break: break-all; }
+.warn { background: rgba(245,158,11,.14); border-radius: 12px; padding: 10px 12px; font-size: .9rem; }
+a { color: #9cc2ff; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -24,7 +24,7 @@ const SECURITY = { 'X-Robots-Tag': 'noindex, nofollow, noarchive', 'Referrer-Pol
 // Görseller, videolar ve oynatıcı çerçeveleri sitelerden doğrudan (https) yüklenir; Eporner ve
 // Doeda One API'leri doğrudan okunur (connect-src https:).
 export const APP_CSP = [
-  "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
+  "default-src 'self'", "script-src 'self'", "style-src 'self'",
   "img-src 'self' https: data: blob:", "media-src 'self' https: blob:", "frame-src https:",
   "connect-src 'self' https:", "worker-src 'self'", "manifest-src 'self'",
   "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",

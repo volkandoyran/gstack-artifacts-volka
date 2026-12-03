@@ -39,7 +39,7 @@ try {
   assert.equal(list.filter((t) => /sahil boyunca/i.test(t)).length, 1, 'aynı video (Eporner + Pornhub) tek kart');
   assert.equal(list.filter((t) => /havuz/i.test(t)).length, 1, 'aynı video (Pornhub + RedTube) tek kart');
   assert.match(await page.textContent('#head'), /2 yinelenen video gizlendi/);
-  const badges = await page.$$eval('#grid .badge.tl', (els) => els.map((e) => e.textContent));
+  const badges = await page.$$eval('#grid .card .meta .src', (els) => els.map((e) => e.textContent));
   assert.ok(badges.some((b) => / \+1$/.test(b)), 'kopyası olan kartta +1 görünmeli');
   assert.ok(await page.$('.install'), 'Safari\'de kurulum önerisi görünmeli');
   // Görsel sunucusu engelli (ei.phncdn.com tarayıcıdan açılmıyor): kapak aracıdan gelmeli
@@ -94,6 +94,15 @@ try {
   await page.click('#player [data-close]');
   assert.ok(await page.evaluate(() => window.__imgs.filter((img) => img.isConnected).length >= window.__imgs.length - 1), 'oynatıcı kapanınca diğer kapaklar yeniden yüklenmemeli');
 
+  // Geri tuşu (iPhone'da geri kaydırma) siteden çıkmaz, oynatıcıyı kapatır
+  const before = page.url();
+  await page.click('#grid .card:has-text("Ofiste")');
+  await page.waitForSelector('#player iframe');
+  await page.goBack();
+  await page.waitForSelector('#player', { state: 'hidden' });
+  assert.equal(page.url(), before, 'geri tuşu siteden çıkmamalı');
+  assert.ok(await page.$('#grid .card'), 'liste yerinde');
+
   // Türk sitesi: sayfa aracıdan okunur, yalnızca oynatıcı çerçevesi açılır
   await page.click('#grid .card:has-text("Komşuyla")');
   await page.waitForSelector('#player iframe');
@@ -112,10 +121,16 @@ try {
   await page.click('[aria-label="Favoriler"]');
   assert.equal((await titles(page)).length, 1);
   await shot(page, '5-favoriler.png');
+  // Alt sekme çubuğu (telefon) ve geri tuşu ile alt sayfadan dönüş
+  assert.ok(await page.$('#tabs:not([hidden]) [aria-label="Geçmiş"]'), 'telefonda alt sekme çubuğu');
+  await page.goBack();
+  await page.waitForSelector('.searchwrap');
+  assert.equal(await page.getAttribute('#tabs [aria-label="Keşfet"]', 'aria-current'), 'page', 'geri tuşu Keşfet\'e döner');
+  await page.click('[aria-label="Favoriler"]');
   // Geçmiş: açılan videolar en son açılan başta
   await page.click('[aria-label="Geçmiş"]');
   const history = await titles(page);
-  assert.equal(history.length, 3, history.join(' | '));
+  assert.equal(history.length, 4, history.join(' | '));
   assert.match(history[0], /Dağ evinde/);
   await shot(page, '6-gecmis.png');
   // Kaynak durumu: her kaynak süre ve sonuç sayısıyla
@@ -126,17 +141,35 @@ try {
   assert.match(await page.textContent('#health'), /Pornhub\s*\d+ sonuç/);
   await page.click('#sheet [aria-label="Paneli kapat"]');
   await page.waitForSelector('#sheet .panel', { state: 'detached' });
-  // Son aramalar arama kutusuna odaklanınca görünür
+  await page.click('[aria-label^="Sıralama"]');
+  await page.waitForSelector('#sheet [role=radiogroup]');
+  await page.focus('#sheet [role=radio][aria-checked=true]');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'En yeni', 'ok tuşu sonraki seçeneğe gider');
+  assert.equal(await page.$$eval('#sheet [role=radio][tabindex="0"]', (r) => r.length), 1, 'grupta tek Tab durağı');
+  await page.goBack();
+  await page.waitForSelector('#sheet .panel', { state: 'detached' });
+  // Son aramalar arama kutusuna odaklanınca görünür; Tab ile içlerine inilebilir
   await page.focus('input[name=q]');
   assert.match(await page.textContent('.recent'), /ofis/);
+  await page.keyboard.press('Tab');
+  assert.ok(await page.evaluate(() => !!document.activeElement.closest('.recent') && getComputedStyle(document.querySelector('.recent')).display !== 'none'), 'Tab ile son aramalara inilir, liste kapanmaz');
   await page.click('[aria-label="Ayarlar"]');
   await page.waitForSelector('#settings h3');
   assert.match(await page.textContent('#settings'), /Durum: bağlı/);
-  assert.match(await page.textContent('#settings'), /İzleme geçmişini temizle \(3 video\)/);
+  assert.match(await page.textContent('#settings'), /İzleme geçmişini temizle \(4 video\)/);
   await shot(page, '4-ayarlar.png');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#settings button:has-text("İndir")')]);
+  const backup = JSON.parse(await (await import('node:fs/promises')).readFile(await download.path(), 'utf8'));
+  assert.equal(backup.app, 'vitrin');
+  assert.ok(backup.favorites.length >= 1 && backup.history.length >= 1, 'yedekte favoriler ve geçmiş var');
+  backup.favorites.push({ providerID: 'eporner', remoteID: 'yedek1', title: 'Yedekten gelen video', embedURL: 'javascript:alert(1)' });
+  await page.setInputFiles('#settings input[type=file]', { name: 'vitrin-yedek.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+  await page.waitForSelector('.toast:has-text("Yedek yüklendi")');
+  assert.match(await page.textContent('.toast'), /1 favori/);
   await page.click('#settings label:has-text("İzlediklerimi gizle") input');
   await page.click('[aria-label="Keşfet"]');
-  await page.waitForFunction(() => document.querySelectorAll("#grid .card").length === 5 && !document.querySelector('.loading'));
+  await page.waitForFunction(() => document.querySelectorAll("#grid .card").length === 4 && !document.querySelector('.loading'));
   assert.match(await page.textContent('#head'), /izlenmiş/);
 
   // Kurulum profili
