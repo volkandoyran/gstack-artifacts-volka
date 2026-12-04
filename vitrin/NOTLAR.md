@@ -2,6 +2,11 @@
 
 ## Durum (04.12.2026)
 
+- **iPhone'da sunucusuz sürüm: Scriptable** (`vitrin/scriptable/`, kurulum: `scriptable/YEREL-IPHONE.md`).
+  Web çekirdeği (`web/site/core`) aynen paketlenir: `node vitrin/scriptable/paketle.mjs` → `Vitrin.js`.
+  Çekirdek değişince paket yeniden üretilmeli (`web/tests/scriptable.test.mjs` bunu denetler).
+  Betik kendini GitHub'dan günceller; yeni sürüm için `uygulama.js`'deki `SURUM` artırılır.
+
 - **Asıl kullanılan: web sürümü** (Cloudflare, şifreli: `SITE_PASSWORD` gizli değeri). Kullanıcının
   bilgisayarı yok ve iOS 27.2 kullanıyor (TrollStore yok), bu yüzden IPA kurulamıyor; site açık kalıyor.
   Yayın elle yapılır (`npx wrangler deploy`, vitrin/web içinde).

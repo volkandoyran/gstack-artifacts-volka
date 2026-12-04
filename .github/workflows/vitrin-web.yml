@@ -5,7 +5,7 @@ name: Vitrin web (profil ile kurulan sürüm)
 on:
   push:
     branches: [ "main", "claude/**" ]
-    paths: [ "vitrin/web/**", ".github/workflows/vitrin-web.yml" ]
+    paths: [ "vitrin/web/**", "vitrin/scriptable/**", ".github/workflows/vitrin-web.yml" ]
   workflow_dispatch:
 
 concurrency:
