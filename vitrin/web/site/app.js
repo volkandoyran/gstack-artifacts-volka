@@ -255,7 +255,12 @@ function renderTabs() {
   if (!compactNow) { nav.replaceChildren(); return; }
   const favCount = store.favorites.length;
   nav.replaceChildren(...nodes(TABS.map(([view, label, ic]) => h('button', { type: 'button', 'aria-label': label,
-    'aria-current': ui.view === view ? 'page' : null, onclick: () => (ui.view === view ? window.scrollTo({ top: 0, behavior: 'smooth' }) : switchView(view)) },
+    'aria-current': ui.view === view ? 'page' : null, onclick: () => {
+      if (ui.view !== view) return switchView(view);
+      // Zaten bu sekmedeyken: önce başa kaydır; en üstteyken Keşfet'e dokunmak akışı yeniler.
+      if (view === 'browse' && scrollY < 8 && !ui.offline && !S.loading) refreshFeed();
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
+    } },
   h('span', { class: 'tab-icon' }, icon(ic, ui.view === view && ic === 'heart' ? 'fill' : ''),
     view === 'favorites' && favCount > 0 && ui.view !== 'favorites' ? h('span', { class: 'count', 'aria-hidden': 'true' }, String(Math.min(favCount, 99))) : null),
   h('span', { class: 'tab-label', 'aria-hidden': 'true' }, label)))));
@@ -340,7 +345,8 @@ function browseHead() {
   if (S.hiddenDuplicates) hidden.push(`${S.hiddenDuplicates} yinelenen`);
   if (S.hiddenWatched) hidden.push(`${S.hiddenWatched} izlenmiş`);
   const fails = Object.keys(S.failures);
-  const sortTitle = SORTS.find((s) => s.id === S.sort)?.title || 'İlgili';
+  const home = S.selected.size === 0 && !S.freeText.trim();
+  const sortTitle = home && S.sort === 'relevance' ? 'Önerilen' : SORTS.find((s) => s.id === S.sort)?.title || 'İlgili';
   const n = S.selected.size;
 
   return h('div', { id: 'head' },
@@ -370,8 +376,16 @@ function browseHead() {
       h('p', { class: 'summary grow', 'aria-live': 'polite' },
         S.videos.length ? h('strong', {}, `${S.videos.length} video`) : (S.loading ? 'Aranıyor…' : ''),
         hidden.length ? `${S.videos.length ? ' · ' : ''}${hidden.join(' · ')} video gizlendi` : ''),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Akışı yenile', title: 'Yeni videolar getir',
+        disabled: ui.offline || S.loading, onclick: refreshFeed }, icon('refresh')),
       h('button', { class: 'chip', type: 'button', 'aria-label': `Sıralama: ${sortTitle}`, 'aria-haspopup': 'dialog', onclick: () => openSheet('sort') },
         icon('sort', 'sm'), sortTitle)));
+}
+
+/** Akışı baştan getirir (önbellek atlanır): ana sayfada yeni videolar ve farklı bir başlangıç. */
+function refreshFeed() {
+  window.scrollTo({ top: 0 });
+  browser.reload();
 }
 
 function browseFoot() {
@@ -821,6 +835,7 @@ function nameForm(placeholder, submitLabel, onsubmit, value = '') {
 }
 
 function sortList(value, onpick) {
+  const home = S.selected.size === 0 && !S.freeText.trim();
   // Radyo grubu klavye düzeni: grubun içine tek Tab durağı; ok, Home ve End ile gezinme; Enter/Boşluk ile seçme.
   const list = h('div', { class: 'radio-list', role: 'radiogroup', 'aria-label': 'Sıralama', onkeydown: (e) => {
     const items = [...list.querySelectorAll('[role=radio]')];
@@ -833,7 +848,7 @@ function sortList(value, onpick) {
     items[j].focus();
   } },
   SORTS.map((s) => h('button', { type: 'button', role: 'radio', 'aria-checked': s.id === value ? 'true' : 'false', tabindex: s.id === value ? '0' : '-1',
-    onclick: () => onpick(s.id) }, s.title, s.id === value && icon('check'))));
+    onclick: () => onpick(s.id) }, home && s.id === 'relevance' ? 'Önerilen' : s.title, s.id === value && icon('check'))));
   return list;
 }
 

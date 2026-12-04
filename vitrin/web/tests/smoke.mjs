@@ -33,6 +33,10 @@ try {
   await page.click('.gate .btn.primary');
   await page.waitForFunction(() => document.querySelectorAll('#grid .card').length >= 8 && !document.querySelector('.loading'));
 
+  // Ana sayfa yenilenebilir; sonuçlar kaybolmaz
+  assert.match(await page.textContent('[aria-label^="Sıralama"]'), /Önerilen/, 'aramasız ana sayfa önerilen akış');
+  await page.click('[aria-label="Akışı yenile"]');
+  await page.waitForFunction(() => document.querySelectorAll('#grid .card').length >= 8 && !document.querySelector('.loading'));
   const list = await titles(page);
   assert.equal(list.length, 8, `8 kart beklenirdi: ${list.join(' | ')}`);
   assert.ok(!list.some((t) => /liseli/i.test(t)), 'güvenlik filtresi');

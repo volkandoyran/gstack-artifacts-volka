@@ -92,7 +92,7 @@ try {
     await page.click('#player [data-close]');
 
     // Favoriler dolu görünsün: iki karta kalp ile ekle (bildirim ve düğme durumu da denetlenir)
-    for (const t of ['Dağ evinde', 'Havuz Başında']) await page.click(`#grid .card:has-text("${t}") .fav-toggle`, { force: true });
+    for (const t of ['Dağ evinde', 'Havuz Başında']) await page.click(`#grid .card:has-text("${t}") .fav-toggle`);   // zorla değil: bildirim kapanınca tıklanır
     await page.click('[aria-label="Favoriler"]');
     await page.waitForFunction(() => document.querySelectorAll('#grid .card').length >= 2);
     await snap('4-favoriler');

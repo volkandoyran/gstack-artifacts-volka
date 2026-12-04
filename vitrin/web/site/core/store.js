@@ -52,6 +52,7 @@ export function createStore(storage) {
 
   const DEFAULTS = { ageConfirmed: false, dedupeLevel: 1, hideWatched: false, disabled: [], customSites: [], relayURL: '', unguarded: [] };
   const HISTORY_LIMIT = 4000, FAVORITE_LIMIT = 500, RECENT_LIMIT = 60, SEARCH_LIMIT = 8;
+  const SHOWN_LIMIT = 300;
   const COLLECTION_LIMIT = 50, COLLECTION_SIZE = 500, NAME_MAX = 40;
   const cleanName = (x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
   const sameName = (a, b) => a.toLocaleLowerCase('tr') === b.toLocaleLowerCase('tr');
@@ -104,6 +105,14 @@ export function createStore(storage) {
     progress(v) {
       const e = this.recent.find((x) => x.video.id === v.id);
       return e && e.duration > 0 ? Math.min(1, e.position / e.duration) : 0;
+    },
+
+    // Ana sayfada üstte gösterilen videolar: sonraki açılışta arkaya alınırlar (ana sayfa tazelenir).
+    get shownHome() { return read('vitrin.shownHome', []); },
+    markShown(ids) {
+      const add = ids.filter((id) => typeof id === 'string');
+      const list = add.concat(this.shownHome.filter((id) => !add.includes(id)));
+      write('vitrin.shownHome', list.slice(0, SHOWN_LIMIT));
     },
 
     // Son aramalar (en yeni başta, büyük/küçük harf duyarsız tekil)

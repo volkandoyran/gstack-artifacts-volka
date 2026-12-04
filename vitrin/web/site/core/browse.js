@@ -13,10 +13,13 @@ import { describeError, RelayNeededError, TimeoutError } from './net.js';
 import { runJobs, jobKey, SearchCache } from './scheduler.js';
 
 const MAX_EMPTY_PAGES = 3;
+/** Ana sayfada üstte gösterilen bu kadar video "gösterildi" sayılır; sonraki açılışta arkaya alınır. */
+export const HOME_SHOWN_TOP = 12;
 /** Tek bir isteğin en uzun süresi. Engelli bir site bağlantıyı asılı bırakırsa arama onu beklemez. */
 export const REQUEST_TIMEOUT_MS = 12000;
 
-export function createBrowser({ net, store, getProviders, onChange = () => {}, cache = new SearchCache(), requestTimeoutMs = REQUEST_TIMEOUT_MS }) {
+export function createBrowser({ net, store, getProviders, onChange = () => {}, cache = new SearchCache(), requestTimeoutMs = REQUEST_TIMEOUT_MS,
+  random = Math.random }) {
   const state = {
     selected: new Set(), freeText: '', combine: 'all', sort: 'relevance',
     videos: [], failures: {}, loading: false, hiddenDuplicates: 0, hiddenWatched: 0,
@@ -31,6 +34,12 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
   let strikes = new Map();            // jobKey -> art arda yeni video getirmeyen sayfa sayısı
   let dedupe = new DuplicateFilter(1);
   let controller = null;
+  // Ana sayfa (arama ve kategori yokken) her açılışta tazelenir:
+  // - kaynaklardan "en çok izlenen" yerine en yeni videolar istenir (popüler listeler günlerce aynı kalır)
+  // - karışık sıra her yenilemede farklı bir kaynakla başlar
+  // - önceki açılışlarda üstte gösterilen ve izlenen videolar arkaya alınır (silinmez)
+  let rotation = 0, shownBefore = new Set();
+  const isHome = () => state.selected.size === 0 && !state.freeText.trim();
 
   function freeTerms() {
     const text = state.freeText.trim();
@@ -66,10 +75,12 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
     const usable = all.filter((p) => !p.relayForSearch || net.hasRelay);
     state.skippedForRelay = all.filter((p) => !usable.includes(p)).map((p) => p.name);
 
+    const home = isHome();
     const jobs = planJobs({
       providers: usable,
       selected: CATEGORIES.filter((c) => state.selected.has(c.id)),
-      free: freeTerms(), combine: state.combine, sort: state.sort, page,
+      // "İlgili" sıralaması aramasız bir anlam taşımaz: ana sayfa en yenilerden beslenir.
+      free: freeTerms(), combine: state.combine, sort: home && state.sort === 'relevance' ? 'newest' : state.sort, page,
     }).filter((job) => !exhausted.has(jobKey(job)));
 
     const signal = controller.signal;
@@ -110,7 +121,9 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
     state.sources = sources;
 
     // 1) aynı kimlik  2) güvenlik  3) izlenenler  4) yinelenenler  5) sıralama
-    const fresh = interleave(buckets).filter((v) => !seen.has(v.id) && seen.add(v.id));
+    // Ana sayfada karışık sıra her yenilemede farklı bir kaynakla başlar.
+    const turned = home && buckets.length ? buckets.slice(rotation % buckets.length).concat(buckets.slice(0, rotation % buckets.length)) : buckets;
+    const fresh = interleave(turned).filter((v) => !seen.has(v.id) && seen.add(v.id));
     let batch = fresh.filter((v) => isAllowed(v) && !isAnimated(v));
     if (settings.hideWatched) {
       const before = batch.length;
@@ -118,6 +131,11 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
       state.hiddenWatched += before - batch.length;
     }
     batch = sortVideos(dedupe.admit(batch, preferWith(getProviders())), state.sort);
+    if (home && state.sort === 'relevance') {
+      // Daha önce üstte gösterilen ya da izlenen videolar arkaya (sıra korunarak); yeniler öne.
+      const old = (v) => shownBefore.has(v.id) || store.isWatched(v);
+      batch = batch.filter((v) => !old(v)).concat(batch.filter(old));
+    }
 
     state.videos = state.videos.concat(batch);
     state.alternates = dedupe.alternates;
@@ -131,6 +149,8 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
       return load(gen);
     }
     emptyStreak = 0;
+    // İlk sayfa geldiğinde üstteki videolar "gösterildi" olarak kaydedilir (bir sonraki açılış için).
+    if (home && page === 1 && state.videos.length) store.markShown?.(state.videos.slice(0, HOME_SHOWN_TOP).map((v) => v.id));
     state.loading = false; onChange();
   }
 
@@ -143,6 +163,10 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
       generation++; page = 1; seen = new Set(); canLoadMore = true; emptyStreak = 0; exhausted = new Set(); strikes = new Map();
       Object.assign(state, { videos: [], failures: {}, alternates: new Map(), hiddenDuplicates: 0, hiddenWatched: 0, sources: {} });
       dedupe = new DuplicateFilter(store.settings.dedupeLevel);
+      // Her yenilemede farklı başlangıç kaynağı; önceki açılışlarda gösterilenlerin listesi o anki hâliyle
+      // alınır (bu oturumda gösterilenler aynı oturumda arkaya atılmaz, liste yerinde kalır).
+      rotation = Math.floor(random() * 1e6);
+      shownBefore = new Set(store.shownHome || []);
       return load(generation);
     },
     loadMore() {

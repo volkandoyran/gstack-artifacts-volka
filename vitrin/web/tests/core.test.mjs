@@ -239,7 +239,7 @@ test('arama denetleyicisi: birleştirir, süzer, aracı gerektirenleri atlar', a
 
   const net = createNet({ fetchImpl: async () => new Response('{}') });
   let changes = 0;
-  const browser = createBrowser({ net, store, getProviders: () => [a, b, c, failing], onChange: () => changes++ });
+  const browser = createBrowser({ random: () => 0, net, store, getProviders: () => [a, b, c, failing], onChange: () => changes++ });
   await browser.refresh();
   assert.deepEqual(browser.state.videos.map((x) => x.id), ['a:1', 'b:2', 'a:3']);
   assert.equal(browser.state.hiddenDuplicates, 1);
@@ -392,7 +392,7 @@ test('arama denetleyicisi: yeni arama eskisini iptal eder; tükenen kaynak tekra
   const long = { id: 'long', name: 'Long', lang: 'en', search: async (q) => { calls.long++; return [v('long', String(q.page), `Long page number ${q.page} result`)]; } };
   const net = createNet({ fetchImpl: (url, init) => { signals.push(init.signal); return new Promise((_, fail) => init.signal?.addEventListener('abort', () => fail(new DOMException('iptal', 'AbortError')))); } });
 
-  const browser = createBrowser({ net, store, getProviders: () => [slow] });
+  const browser = createBrowser({ random: () => 0, net, store, getProviders: () => [slow] });
   const first = browser.refresh();
   browser.state.freeText = 'yeni';
   const second = browser.refresh();
@@ -400,7 +400,7 @@ test('arama denetleyicisi: yeni arama eskisini iptal eder; tükenen kaynak tekra
   assert.equal(signals[0].aborted, true, 'eski aramanın isteği iptal edilmeli');
   assert.deepEqual(browser.state.videos.map((x) => x.id), ['slow:1'], 'eski aramanın sonucu listeye girmemeli');
 
-  const b2 = createBrowser({ net, store, getProviders: () => [short, long] });
+  const b2 = createBrowser({ random: () => 0, net, store, getProviders: () => [short, long] });
   await b2.refresh();
   await b2.loadMore();
   await b2.loadMore();
@@ -415,7 +415,7 @@ test('arama denetleyicisi: yeni arama eskisini iptal eder; tükenen kaynak tekra
   // (Echo hep Long'un ilk sayfasındaki videoyu verir; Long her sayfada yenisini verir.)
   const echo = { id: 'echo', name: 'Echo', lang: 'en', search: async () => { calls.echo = (calls.echo || 0) + 1; return [v('long', '1', 'Long page number 1 result')]; } };
   const long2 = { ...long, id: 'long2', name: 'Long2', search: async (q) => [v('long2', String(q.page), `Second long page ${q.page} item`), ...(q.page === 1 ? [v('long', '1', 'Long page number 1 result')] : [])] };
-  const b3 = createBrowser({ net, store, getProviders: () => [echo, long2] });
+  const b3 = createBrowser({ random: () => 0, net, store, getProviders: () => [echo, long2] });
   await b3.refresh(); await b3.loadMore(); await b3.loadMore(); await b3.loadMore();
   assert.equal(calls.echo, 3, 'yalnızca bilinen videoları veren iş 2 sayfa daha denenir, sonra bırakılır');
   assert.equal(b3.canLoadMore, true, 'diğer kaynak devam eder');
@@ -512,7 +512,7 @@ test('asılı kalan (engelli) bir kaynak aramayı kilitlemez: süre aşımı, di
   const fine = { id: 'fine', name: 'Fine', lang: 'en', search: async () => [v('fine', '1', 'A working result title')] };
   const net = createNet({ fetchImpl: (url, init) => new Promise((_, fail) => init.signal.addEventListener('abort', () => fail(new DOMException('x', 'AbortError')))) });
   const seenPending = [];
-  const browser = createBrowser({ net, store, getProviders: () => [hanging, fine], requestTimeoutMs: 30,
+  const browser = createBrowser({ random: () => 0, net, store, getProviders: () => [hanging, fine], requestTimeoutMs: 30,
     onChange: () => seenPending.push([...browser.state.pending]) });
   const started = Date.now();
   await browser.refresh();
@@ -624,4 +624,44 @@ test('özel koleksiyonlar: oluştur, ekle/çıkar, yeniden adlandır, sil + geri
   assert.equal(other2.collections.find((c) => c.name.startsWith('xxx')).name.length, 40, 'ad kısaltılır');
   assert.equal(other2.importData(backup).collections, 0, 'ikinci kez yüklemek kopya oluşturmaz');
   assert.equal(other2.collections.find((c) => c.name === 'HAFTA SONU').videos.length, 2);
+});
+
+test('ana sayfa her açılışta tazelenir: en yeniler, farklı başlangıç kaynağı, görülenler arkada', async () => {
+  const storage = memoryStorage();
+  const asked = [];
+  const make = (id) => ({ id, name: id.toUpperCase(), lang: 'en', search: async (q) => {
+    asked.push(`${id}:${q.sort}:${q.terms.join(' ')}`);
+    // Her kaynağın başlıkları farklı kelimeler içerir (yinelenen filtresi tek harfleri yok sayar)
+    const words = { a: 'sunset harbor', b: 'mountain cabin', c: 'city lights' }[id];
+    return q.page === 1 ? [1, 2, 3].map((n) => v(id, `${n}`, `${words} episode ${n}`)) : [];
+  } });
+  const providers = [make('a'), make('b'), make('c')];
+  const net = createNet({ fetchImpl: async () => new Response('{}') });
+
+  // 1. açılış: aramasız ana sayfa kaynaklardan en yenileri ister
+  const first = createBrowser({ random: () => 0, net, store: createStore(storage), getProviders: () => providers });
+  await first.refresh();
+  assert.ok(asked.every((x) => x.includes(':newest:')), asked.join(' | '));
+  assert.equal(first.state.videos[0].id, 'a:1');
+
+  // 2. açılış: önceki açılışta üstte gösterilen 12 video (hepsi) arkaya; farklı başlangıç kaynağı
+  const second = createBrowser({ random: () => 0.34, net, store: createStore(storage), getProviders: () => providers });
+  await second.refresh();
+  assert.notEqual(second.state.videos[0].id, 'a:1', 'en baştaki video değişmeli');
+  assert.equal(second.state.videos.length, 9, 'hiçbir video silinmez, yalnızca sıra değişir');
+
+  // İzlenen video ana sayfada arkaya alınır
+  const store3 = createStore(memoryStorage());
+  store3.markWatched(v('a', '1', 'sunset harbor episode 1'));
+  const third = createBrowser({ random: () => 0, net, store: store3, getProviders: () => providers });
+  await third.refresh();
+  assert.equal(third.state.videos.at(-1).id, 'a:1', 'izlenen en sonda');
+  assert.notEqual(third.state.videos[0].id, 'a:1');
+
+  // Arama ya da kategori varken sıralama ve kaynak ölçütü değişmez
+  asked.length = 0;
+  third.state.freeText = 'ofis';
+  await third.refresh();
+  assert.ok(asked.every((x) => x.includes(':relevance:')), asked.join(' | '));
+  assert.equal(third.state.videos[0].id, 'a:1', 'aramada görülenler arkaya atılmaz');
 });

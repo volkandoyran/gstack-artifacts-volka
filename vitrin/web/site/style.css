@@ -126,6 +126,7 @@ main { padding-bottom: calc(var(--safe-bottom) + var(--s8)); min-height: 100vh; 
 
 .resultbar { display: flex; align-items: center; gap: var(--s3); margin: var(--s5) 0 var(--s3); min-height: var(--control); }
 .resultbar .summary { color: var(--text-3); font-size: var(--fs-sm); }
+.resultbar .icon-btn, .resultbar .chip { flex: none; }
 .resultbar .summary strong { color: var(--text-2); font-weight: var(--fw-semi); }
 
 /* ================================================================ bildirim kutuları */
