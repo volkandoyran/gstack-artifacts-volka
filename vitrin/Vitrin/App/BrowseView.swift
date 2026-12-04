@@ -153,7 +153,7 @@ struct BrowseView: View {
                     ForEach(SortOption.allCases) { Label($0.title, systemImage: $0.systemImage).tag($0) }
                 }
             } label: {
-                Label(model.sort.title, systemImage: "arrow.up.arrow.down")
+                Label(model.isHome && model.sort == .relevance ? "Önerilen" : model.sort.title, systemImage: "arrow.up.arrow.down")
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 12).frame(minHeight: 36)
                     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10))

@@ -33,6 +33,7 @@ targets:
             customcdn.org:                         # doeda küçük resimleri
               NSIncludesSubdomains: true
               NSExceptionAllowsInsecureHTTPLoads: true
+        NSFaceIDUsageDescription: Vitrin'i şifre yerine Face ID ile açmak için.
         NSLocalNetworkUsageDescription: Yerel ağdaki ücretsiz yapay zekâ sunucusuna (Ollama) bağlanmak için.
     settings:
       base:

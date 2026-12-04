@@ -6,25 +6,45 @@ struct VitrinApp: App {
     @AppStorage("ageConfirmed") private var ageConfirmed = false
     /// Son açık sekme hatırlanır (0 = Keşfet, 1 = Favoriler, 2 = Geçmiş, 3 = Ayarlar)
     @AppStorage("selectedTab.v2") private var selectedTab = 0
+    @Environment(\.scenePhase) private var scenePhase
+    /// Uygulama her açılışta ve arka plana her gidişte kilitlenir.
+    @State private var unlocked = false
+    @State private var hasPassword: Bool
 
     init() {
         // Sessiz modda da ses gelsin.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        AppLock.prepare()
+        _hasPassword = State(initialValue: AppLock.isSet)
     }
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if ageConfirmed {
+                if !ageConfirmed {
+                    AgeGateView { ageConfirmed = true }
+                } else if !hasPassword {
+                    LockView(mode: .setup) { hasPassword = true; unlocked = true }
+                } else if !unlocked {
+                    LockView(mode: .unlock) { unlocked = true }
+                } else {
                     TabView(selection: $selectedTab) {
                         BrowseView().tabItem { Label("Keşfet", systemImage: "square.grid.2x2") }.tag(0)
                         FavoritesView().tabItem { Label("Favoriler", systemImage: "heart") }.tag(1)
                         HistoryView().tabItem { Label("Geçmiş", systemImage: "clock") }.tag(2)
                         SettingsView().tabItem { Label("Ayarlar", systemImage: "gearshape") }.tag(3)
                     }
-                } else {
-                    AgeGateView { ageConfirmed = true }
                 }
+            }
+            // Uygulama değiştiricide içerik görünmesin
+            .overlay {
+                if scenePhase != .active && unlocked {
+                    Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
+                        .overlay(Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary))
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { unlocked = false }
             }
             .tint(Theme.accent)
             .preferredColorScheme(.dark)

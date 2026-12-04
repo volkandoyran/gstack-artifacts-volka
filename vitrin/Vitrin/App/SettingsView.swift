@@ -22,6 +22,9 @@ struct SettingsView: View {
     @State private var geminiKey = Keychain.get(AIConfig.geminiSecret) ?? ""
     @State private var gptKey = Keychain.get(AIConfig.gptSecret) ?? ""
     @State private var gptNote = AIConfig.gptPresets[0].note
+    // Uygulama şifresi
+    @AppStorage(AppLock.faceIDKey) private var useBiometrics = true
+    @State private var changingPassword = false
 
     var body: some View {
         NavigationStack {
@@ -37,13 +40,30 @@ struct SettingsView: View {
                     Text("Uygulama kendi DNS'ini veya proxy'sini kullanmaz; iOS'taki DNS profilin ve VPN'in neyse onu kullanır, onları engellemez. Bir kaynak engelliyse hata mesajında belirtilir — VPN/DNS'i açıp listeyi aşağı çekerek yenile.")
                         .font(.footnote)
                 }
+                lockSection
                 Section("Güvenlik") {
-                    Text("Reşit olmayanları çağrıştıran içerikler (loli, shota, liseli vb.) her zaman filtrelenir ve bu ayar kapatılamaz.")
+                    Text("Reşit olmayanları çağrıştıran içerikler (loli, shota, liseli vb.) ve gay içerikler her zaman filtrelenir; bu ayar kapatılamaz.")
                         .font(.footnote)
                 }
             }
             .navigationTitle("Ayarlar")
             .onAppear { watchedCount = WatchHistory.shared.count }
+        }
+    }
+
+    // MARK: Uygulama şifresi
+
+    private var lockSection: some View {
+        Section {
+            if let name = AppLock.biometryName {
+                Toggle("\(name) ile aç", isOn: $useBiometrics)
+            }
+            Button("Şifreyi değiştir") { changingPassword = true }
+        } header: { Text("Uygulama şifresi") } footer: {
+            Text("Uygulama her açılışta ve arka plandan her dönüşte şifre sorar. Şifreyi unutursan uygulamayı silip yeniden kurman gerekir (favoriler ve geçmiş de silinir).")
+        }
+        .fullScreenCover(isPresented: $changingPassword) {
+            LockView(mode: .setup, onDone: { changingPassword = false }, onCancel: { changingPassword = false })
         }
     }
 

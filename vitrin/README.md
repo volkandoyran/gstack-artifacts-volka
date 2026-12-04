@@ -103,19 +103,15 @@ Signing & Capabilities'te kendi Apple ID'ni seç, `PRODUCT_BUNDLE_IDENTIFIER`'ı
 (Ücretsiz Apple ID ile imza 7 gün geçerlidir.)
 
 ### İnternetten kurulum (IPA)
-Her iOS derlemesinden sonra IPA kendiliğinden sitenin `ipa/` adresine konur:
+Sunucu yok: her iOS derlemesinden sonra IPA kendiliğinden depodaki `vitrin/dagitim/` klasörüne işlenir
+ve telefon dosyaları doğrudan GitHub'dan indirir.
 
-- **Kurulum sayfası:** `https://vitrin.vitrin-web.workers.dev/ipa/` — iPhone'da Safari ile aç.
-- **SideStore/AltStore kaynağı:** `https://vitrin.vitrin-web.workers.dev/ipa/kaynak.json` — bir kez eklenir,
+- **SideStore/AltStore kaynağı:** `https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/dagitim/kaynak.json` — bir kez eklenir,
   sonraki sürümler uygulamanın içinden güncellenir.
-- **Doğrudan dosya:** `https://vitrin.vitrin-web.workers.dev/ipa/Vitrin.ipa` — Sideloadly ya da telefondaki bir imzalama uygulaması için.
+- **Doğrudan dosya:** `https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/dagitim/Vitrin.ipa` — Sideloadly ya da telefondaki bir imzalama uygulaması için.
 
 IPA imzasızdır; Safari'den doğrudan kurulmaz. SideStore/AltStore/Sideloadly onu kendi Apple ID'nle imzalar
 (ücretsiz Apple ID ile 7 gün; SideStore internetten yeniler). SideStore'un ilk kurulumu için bir kez bilgisayar gerekir.
-
-Yeni sürümün siteye kendiliğinden yayınlanması için depoya `CLOUDFLARE_API_TOKEN` ve `CLOUDFLARE_ACCOUNT_ID`
-secret'larının eklenmiş olması gerekir (adımlar `web/README.md`). Eklenmemişse IPA yine depoya işlenir,
-ama site elle yayınlanana kadar eski sürümü gösterir.
 
 ### Derleme
 Depoya her gönderimde `.github/workflows/vitrin-ios.yml` GitHub'ın macOS makinesinde Xcode ile derler, uygulamayı

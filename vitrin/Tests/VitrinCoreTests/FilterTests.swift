@@ -161,3 +161,35 @@ final class FavoritesStoreTests: XCTestCase {
         }
     }
 }
+
+final class GayFilterTests: XCTestCase {
+
+    func testGayContentIsAlwaysFiltered() {
+        for t in ["Gay couple at home", "hot TWINKS", "Türk gey", "Eşcinsel çift", "male on male massage", "homosexual"] {
+            XCTAssertTrue(GayFilter.isGay(t), t)
+        }
+        for t in ["Homemade video", "gayet güzel", "Lesbian couple", "Gaye ile tatil", "massage", "bear grylls"] {
+            XCTAssertFalse(GayFilter.isGay(t), t)
+        }
+        XCTAssertTrue(GayFilter.isGay(video("a", "1", "Hot evening", tags: ["Gay"])))
+        XCTAssertFalse(GayFilter.isGay(video("a", "2", "Hot evening", tags: ["couple"])))
+        XCTAssertEqual(GayFilter.sanitize(["gay", "massage", "twink"]), ["massage"])
+    }
+}
+
+final class ShownHomeTests: XCTestCase {
+
+    func testRecentlyShownListKeepsNewestFirstAndIsBounded() {
+        let defaults = UserDefaults(suiteName: "ShownHomeTests-\(UUID().uuidString)")!
+        let shown = ShownHome(defaults: defaults)
+        XCTAssertEqual(shown.ids, [])
+        shown.mark(["a", "b"])
+        shown.mark(["c", "a"])
+        XCTAssertEqual(shown.ids, ["c", "a", "b"])
+        shown.mark((0..<400).map { "v\($0)" })
+        XCTAssertEqual(shown.ids.count, 300)
+        XCTAssertEqual(shown.ids.first, "v0")
+        shown.clear()
+        XCTAssertEqual(shown.ids, [])
+    }
+}

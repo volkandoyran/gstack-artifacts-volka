@@ -28,6 +28,25 @@ enum SafetyFilter {
     }
 }
 
+/// Kullanıcı isteğiyle gay (erkek eşcinsel) içerik gösterilmez; ayarlardan kapatılamaz.
+/// Web sürümündeki isGay (safety.js) ile aynı desen. "gayet", "Gaye", "homemade" gibi kelimeler etkilenmez.
+enum GayFilter {
+    private static let pattern =
+        #"\b(gay|gays|gayporn|gay porn|gey|geyler|twinks?|homosexual\w*|homoerotic|escinsel\w*|ibne\w*|male on male|man on man|men on men|guy on guy|gay sex|bareback gay|gaysex)\b"#
+
+    static func isGay(_ text: String) -> Bool {
+        Rx.first(pattern, in: text.asciiFolded) != nil
+    }
+
+    static func isGay(_ v: Video) -> Bool {
+        isGay(v.title) || v.tags.contains(where: isGay)
+    }
+
+    static func sanitize(_ terms: [String]) -> [String] {
+        terms.filter { !isGay($0) }
+    }
+}
+
 /// Uygulama yalnızca gerçek (çizim olmayan) videoları gösterir: hentai / animasyon / çizgi
 /// etiketli sonuçlar gerçek video sitelerinden gelse bile listeden çıkarılır.
 enum AnimatedFilter {

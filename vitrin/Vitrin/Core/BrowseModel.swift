@@ -117,6 +117,22 @@ final class BrowseModel {
     private var loadTask: Task<Void, Never>?
     private let cache = SearchCache()
     private static let maxEmptyPages = 3
+    // Ana sayfa (arama ve kategori yokken) her açılışta tazelenir:
+    // - kaynaklardan "ilgili/popüler" yerine en yeni videolar istenir (popüler listeler günlerce aynı kalır)
+    // - karışık sıra her yenilemede farklı bir kaynakla başlar
+    // - önceki açılışlarda üstte gösterilen ve izlenen videolar arkaya alınır (silinmez)
+    private var rotation = 0
+    private var shownBefore = Set<String>()
+    private let shown: ShownHome
+    private let random: () -> Int
+
+    init(shown: ShownHome = .shared, random: @escaping () -> Int = { Int.random(in: 0..<1_000_000) }) {
+        self.shown = shown
+        self.random = random
+    }
+
+    /// Arama ve kategori yok: önerilen (her açılışta tazelenen) akış.
+    var isHome: Bool { selected.isEmpty && freeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var visibleCategories: [AppCategory] {
         CategoryCatalog.all
@@ -143,6 +159,8 @@ final class BrowseModel {
         strikes = [:]
         dedupe = DuplicateFilter(level: FilterSettings.dedupeLevel)
         if aiTerms?.text != freeText { aiNote = nil }
+        rotation = random()
+        shownBefore = Set(shown.ids)
         let gen = generation
         loadTask = Task { await load(generation: gen) }
     }
@@ -183,18 +201,20 @@ final class BrowseModel {
         guard !text.isEmpty else { return BilingualTerms(en: [], tr: []) }
         if let ai = aiTerms, ai.text == freeText { return ai.terms }
         let t = TagTranslator.bilingual(text)
-        return BilingualTerms(en: AnimatedFilter.sanitize(SafetyFilter.sanitize(t.en)),
-                              tr: AnimatedFilter.sanitize(SafetyFilter.sanitize(t.tr)))
+        return BilingualTerms(en: GayFilter.sanitize(AnimatedFilter.sanitize(SafetyFilter.sanitize(t.en))),
+                              tr: GayFilter.sanitize(AnimatedFilter.sanitize(SafetyFilter.sanitize(t.tr))))
     }
 
     private func load(generation gen: Int) async {
         isLoading = true
         defer { if gen == generation { isLoading = false } }
 
+        let home = isHome
         let jobs = SearchPlanner.jobs(
             providers: ProviderRegistry.enabled(),
             selected: CategoryCatalog.all.filter { selected.contains($0.id) },
-            free: freeTerms(), combine: combine, sort: sort, page: page)
+            // "İlgili" sıralaması aramasız bir anlam taşımaz: ana sayfa en yenilerden beslenir.
+            free: freeTerms(), combine: combine, sort: home && sort == .relevance ? .newest : sort, page: page)
             .filter { !exhausted.contains(SearchRunner.jobKey($0)) }
 
         let results = await SearchRunner.run(jobs, cache: cache)
@@ -224,8 +244,14 @@ final class BrowseModel {
 
         // 1) aynı kimlik  2) güvenlik  3) izlenenler  4) yinelenenler  5) sıralama
         // Daha önce görülmemiş kimlikler. Hiç yenisi yoksa (site aynı sayfayı tekrar veriyorsa) liste bitmiştir.
-        let fresh = SearchPlanner.interleave(buckets).filter { seen.insert($0.id).inserted }
-        var batch = fresh.filter { SafetyFilter.isAllowed($0) && !AnimatedFilter.isAnimated($0) }
+        // Ana sayfada karışık sıra her yenilemede farklı bir kaynakla başlar.
+        var turned = buckets
+        if home, !buckets.isEmpty {
+            let k = rotation % buckets.count
+            turned = Array(buckets[k...] + buckets[..<k])
+        }
+        let fresh = SearchPlanner.interleave(turned).filter { seen.insert($0.id).inserted }
+        var batch = fresh.filter { SafetyFilter.isAllowed($0) && !AnimatedFilter.isAnimated($0) && !GayFilter.isGay($0) }
         if FilterSettings.hideWatched {
             let before = batch.count
             batch.removeAll { WatchHistory.shared.isWatched($0) }
@@ -233,6 +259,11 @@ final class BrowseModel {
         }
         batch = dedupe.admit(batch) { SearchPlanner.prefer($0, over: $1) }
         SearchPlanner.sort(&batch, by: sort)
+        if home, sort == .relevance {
+            // Daha önce üstte gösterilen ya da izlenen videolar arkaya (sıra korunarak); yeniler öne.
+            let old: (Video) -> Bool = { self.shownBefore.contains($0.id) || WatchHistory.shared.isWatched($0) }
+            batch = batch.filter { !old($0) } + batch.filter(old)
+        }
 
         videos.append(contentsOf: batch)
         alternates = dedupe.alternates
@@ -254,6 +285,8 @@ final class BrowseModel {
             await load(generation: gen)
         } else {
             emptyStreak = 0
+            // İlk sayfa geldiğinde üstteki videolar "gösterildi" olarak kaydedilir (bir sonraki açılış için).
+            if home, page == 1, !videos.isEmpty { shown.mark(videos.prefix(ShownHome.top).map(\.id)) }
         }
     }
 }

@@ -1,19 +1,20 @@
 # Vitrin — notlar
 
-## IPA güncellemeleri şimdilik durduruldu (29.11.2026)
+## Vitrin artık yalnızca iPhone uygulaması (04.12.2026)
 
-Kullanıcı isteğiyle yeni IPA yayınlanmıyor.
+Kullanıcı isteğiyle site Cloudflare'den kaldırıldı. Vitrin sunucusuz çalışıyor: uygulama
+videoları doğrudan telefondan çekiyor.
 
-- Sitede kalan son IPA: **1.3 (yapı 15)** — https://vitrin.vitrin-web.workers.dev/ipa/
-- iOS kodundaki değişiklikler GitHub Actions'ta **derlenmeye ve test edilmeye devam ediyor**
-  (Xcode derlemesi + simülatör). Yalnızca yeni IPA siteye konmuyor ve depoya yazılmıyor.
-- Bu süre boyunca iOS'taki değişiklikler telefondaki uygulamaya **gelmez**; web sürümü
-  (profil ile kurulan) her yayında güncellenir.
-
-**Yeniden açmak için** (ikisinden biri):
-1. GitHub > depo > Settings > Secrets and variables > Actions > Variables >
-   `IPA_YAYINLA` adında değişken oluştur, değeri `acik`.
-2. Ya da Claude'a "IPA güncellemeyi aç" de.
-
-Açıldıktan sonraki ilk iOS derlemesi yeni IPA'yı otomatik yayınlar; yapı numarası
-iş akışı numarasıyla artar, SideStore/AltStore güncelleme olarak görür.
+- **Kurulum ve güncelleme:** SideStore/AltStore'a şu kaynak eklenir:
+  https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/dagitim/kaynak.json
+- **Doğrudan IPA:** aynı klasörde `Vitrin.ipa`.
+- iOS kodunda yapılan her değişiklik GitHub Actions'ta derlenir; testler geçerse yeni IPA
+  `vitrin/dagitim/` klasörüne otomatik işlenir. Yapı numarası her derlemede artar,
+  SideStore/AltStore bunu güncelleme olarak görür.
+- Yayını durdurmak için: GitHub > Settings > Secrets and variables > Actions > Variables >
+  `IPA_YAYINLA` = `kapali`.
+- **Uygulama şifresi:** ilk açılışta kullanıcı kendisi belirler. Telefonda yalnızca tuzlanmış
+  SHA-256 özeti (Keychain) saklanır. Şifre kodda ya da depoda yoktur. Face ID ile de açılabilir.
+- **Her zaman süzülenler** (ayardan kapatılamaz): reşit olmayanları çağrıştıran içerik, hayvan,
+  çizim/hentai, gay içerik.
+- `vitrin/web/` klasöründeki web sürümü depoda duruyor; testleri çalışıyor ama yayınlanmıyor.
