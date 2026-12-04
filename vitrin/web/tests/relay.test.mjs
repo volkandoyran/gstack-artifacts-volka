@@ -1,7 +1,7 @@
 // Aracı (Cloudflare Worker) ve kurulum profili testleri.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { relay, imageProxy, videoProxy, checkTarget, isPrivateHost, LIMITS } from '../relay/worker.js';
+import worker, { relay, imageProxy, videoProxy, checkTarget, isPrivateHost, LIMITS, gate, makeSession, validSession } from '../relay/worker.js';
 import { buildProfile } from '../relay/profile.js';
 
 // Bu testler hiçbir zaman gerçek internete çıkmaz: tüm dış istekler sahte (mock) fonksiyonlarla
@@ -431,4 +431,67 @@ test('uygulama sayfaları sıkı CSP ve çerçeveleme koruması ile sunulur; JSO
   assert.match(csp, /object-src 'none'/);
   assert.equal(page.headers.get('X-Frame-Options'), 'DENY');
   assert.equal((await worker.fetch(req('/app.js'), env)).headers.get('Content-Security-Policy'), null);
+});
+
+test('site şifresi: girişsiz hiçbir şey açılmaz; doğru şifre oturum çerezi verir', async () => {
+  const PW = 'deneme-Sifre!42';
+  const env = { SITE_PASSWORD: PW, ASSETS: { fetch: async () => new Response('<html>uygulama</html>', { headers: { 'Content-Type': 'text/html' } }) } };
+  const fast = { delayMs: 0 };
+
+  // Şifre tanımlı değilse kapı yok
+  assert.equal(await gate(req('/'), { ASSETS: env.ASSETS }), null);
+
+  // Sayfa -> giriş sayfasına; aracı, görsel, video, profil, IPA -> 401
+  const home = await worker.fetch(req('/?q=1', { headers: { 'Sec-Fetch-Mode': 'navigate' } }), env);
+  assert.equal(home.status, 302);
+  assert.equal(home.headers.get('Location'), '/giris?next=%2F%3Fq%3D1');
+  for (const p of ['/r?ping=1', '/img?url=x', '/v?url=x', '/vitrin.mobileconfig', '/ipa/kaynak.json', '/app.js', '/core/net.js']) {
+    const r = await worker.fetch(req(p), env);
+    assert.equal(r.status, 401, p);
+  }
+  // Giriş sayfası ve stil açık; sayfada şifre yok, betik yok
+  const login = await worker.fetch(req('/giris?next=/x'), env);
+  const html = await login.text();
+  assert.equal(login.status, 200);
+  assert.ok(!html.includes(PW) && !/<script/i.test(html));
+  assert.match(login.headers.get('Content-Security-Policy'), /default-src 'none'/);
+  assert.equal((await gate(req('/style.css'), env)), null);
+
+  // Yanlış şifre: 401, çerez yok
+  const form = (sifre, next = '/') => req('/giris', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ sifre, next }).toString() });
+  const bad = await gate(form('yanlis'), env, fast);
+  assert.equal(bad.status, 401);
+  assert.equal(bad.headers.get('Set-Cookie'), null);
+  assert.match(await bad.text(), /Şifre yanlış/);
+
+  // Doğru şifre: güvenli çerez + yalnızca kendi adresine dönüş
+  const ok = await gate(form(PW, '/?q=1'), env, fast);
+  assert.equal(ok.status, 303);
+  assert.equal(ok.headers.get('Location'), '/?q=1');
+  const cookie = ok.headers.get('Set-Cookie');
+  assert.match(cookie, /^vitrin_oturum=\d+\.[\w-]+; Path=\/; Max-Age=7776000; HttpOnly; SameSite=Lax; Secure$/);
+  assert.ok(!cookie.includes(PW));
+  for (const evil of ['//kotu.example', 'https://kotu.example', '/\\kotu.example']) {
+    assert.equal((await gate(form(PW, evil), env, fast)).headers.get('Location'), '/', evil);
+  }
+
+  // Çerezle her şey açılır
+  const token = cookie.split(';')[0].split('=')[1];
+  const withCookie = (p) => req(p, { headers: { Cookie: `x=1; vitrin_oturum=${token}` } });
+  assert.equal(await (await worker.fetch(withCookie('/'), env)).text(), '<html>uygulama</html>');
+  assert.deepEqual(await (await worker.fetch(withCookie('/r?ping=1'), env)).json(), { vitrin: 'relay' });
+
+  // Sahte, süresi geçmiş ya da başka şifreyle imzalanmış oturum geçmez; şifre değişince eskiler düşer
+  assert.equal(await validSession(PW, token), true);
+  assert.equal(await validSession(PW, token.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'))), false);
+  assert.equal(await validSession(PW, `9999999999.${token.split('.')[1]}`), false);
+  assert.equal(await validSession(PW, await makeSession(PW, Date.now() - 91 * 86400e3)), false);
+  assert.equal(await validSession('yeni-sifre', token), false);
+  assert.equal(await validSession(PW, ''), false);
+
+  // Çıkış çerezi siler
+  const out = await worker.fetch(withCookie('/cikis'), env);
+  assert.equal(out.status, 303);
+  assert.match(out.headers.get('Set-Cookie'), /Max-Age=0/);
 });

@@ -39,7 +39,8 @@ export function createNet({ relayBase = null, fetchImpl = (...a) => fetch(...a) 
 
     /** @returns {Promise<string>} yanıt gövdesi */
     async text(url, { relay = false, method = 'GET', form = null, json = null, referer = null, signal = null } = {}) {
-      const init = { method, credentials: 'omit', referrerPolicy: 'no-referrer', headers: {} };
+      // Aracı aynı adresteyse oturum çerezi gider (site şifreliyse gerekir); sitelere hiçbir zaman.
+      const init = { method, credentials: relay ? 'same-origin' : 'omit', referrerPolicy: 'no-referrer', headers: {} };
       if (signal) init.signal = signal;   // yeni arama başlayınca eski istekler iptal edilir
       if (form) {
         init.body = new URLSearchParams(form).toString();

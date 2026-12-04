@@ -665,3 +665,20 @@ test('ana sayfa her açılışta tazelenir: en yeniler, farklı başlangıç kay
   assert.ok(asked.every((x) => x.includes(':relevance:')), asked.join(' | '));
   assert.equal(third.state.videos[0].id, 'a:1', 'aramada görülenler arkaya atılmaz');
 });
+
+test('gay içerik her zaman süzülür (başlık, etiket, arama terimi); benzer kelimeler etkilenmez', async () => {
+  const { isGay } = await import('../site/core/safety.js');
+  for (const t of ['Gay couple at home', 'hot TWINKS', 'Türk gey', 'Eşcinsel çift', 'male on male massage', 'homosexual'])
+    assert.ok(isGay(t), t);
+  for (const t of ['Homemade video', 'gayet güzel', 'Lesbian couple', 'Gaye ile tatil', 'massage', 'bear grylls'])
+    assert.ok(!isGay(t), t);
+  assert.ok(isGay(v('x', '1', 'Normal title', 0, { tags: ['gay'] })), 'etiketten de yakalanır');
+  assert.deepEqual(sanitize(['gay', 'massage']), ['massage'], 'arama teriminden çıkarılır');
+
+  const store = createStore(memoryStorage());
+  const p = { id: 'p', name: 'P', lang: 'en', search: async () => [v('p', '1', 'Gay couple weekend', 300), v('p', '2', 'Beach sunset couple', 300),
+    v('p', '3', 'Normal title here', 300, { tags: ['twink'] })] };
+  const browser = createBrowser({ random: () => 0, net: createNet({ fetchImpl: async () => new Response('{}') }), store, getProviders: () => [p] });
+  await browser.refresh();
+  assert.deepEqual(browser.state.videos.map((x) => x.id), ['p:2']);
+});

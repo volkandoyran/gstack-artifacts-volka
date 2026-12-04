@@ -20,7 +20,17 @@ export function isAllowed(video) {
 }
 
 export function sanitize(terms) {
-  return terms.filter((t) => !isBlocked(t) && !isAnimated(t));
+  return terms.filter((t) => !isBlocked(t) && !isAnimated(t) && !isGay(t));
+}
+
+// Kullanıcı isteğiyle gay (erkek eşcinsel) içerik gösterilmez; ayarlardan kapatılamaz.
+// Başlık ve etiketlere, arama terimlerine uygulanır. Kelime sınırlarıyla eşleşir
+// ("homemade", "gayet" gibi kelimeler etkilenmez).
+const GAY = /\b(gay|gays|gayporn|gay porn|gey|geyler|twinks?|homosexual\w*|homoerotic|escinsel\w*|ibne\w*|male on male|man on man|men on men|guy on guy|gay sex|bareback gay|gaysex)\b/;
+
+export function isGay(textOrVideo) {
+  if (typeof textOrVideo === 'string') return GAY.test(asciiFold(textOrVideo));
+  return isGay(textOrVideo.title || '') || (textOrVideo.tags || []).some((t) => isGay(t));
 }
 
 // Uygulama yalnızca gerçek (çizim olmayan) videoları gösterir: hentai / animasyon / çizgi

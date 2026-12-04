@@ -105,7 +105,7 @@ async function detectRelay() {
   }
   for (const base of candidates) {
     try {
-      const res = await fetch(`${base}?ping=1`, { credentials: 'omit' });
+      const res = await fetch(`${base}?ping=1`, { credentials: 'same-origin' });
       if (res.ok && (await res.json()).vitrin === 'relay') {
         net.relayBase = base;
         ui.relayStatus = 'bağlı';
@@ -610,6 +610,9 @@ function renderSettings(root) {
       h('div', { class: 'row' }, icon('shield'), h('span', { class: 'text' }, h('span', {}, 'Güvenlik filtresi'), h('small', {}, 'Reşit olmayanları çağrıştıran içerikler her zaman filtrelenir; kapatılamaz.'))),
       h('div', { class: 'row' }, icon('layers'), h('span', { class: 'text' }, h('span', {}, 'DNS ve VPN'), h('small', {}, 'Telefonun DNS ve VPN ayarları olduğu gibi kullanılır.'))),
       h('div', { class: 'row' }, icon('info'), h('span', { class: 'text' }, h('span', {}, 'Veriler'), h('small', {}, 'Geçmiş, favoriler, koleksiyonlar ve aramalar yalnızca bu cihazda saklanır.')))),
+    group('Oturum',
+      h('div', { class: 'row' }, h('span', { class: 'text' }, h('span', {}, 'Çıkış yap'), h('small', {}, 'Site şifreliyse yeniden şifre sorulur')),
+        h('a', { class: 'btn sm', href: '/cikis' }, 'Çıkış'))),
   ];
 
   root.replaceChildren(h('div', { class: 'wrap settings-wrap', id: 'settings' },

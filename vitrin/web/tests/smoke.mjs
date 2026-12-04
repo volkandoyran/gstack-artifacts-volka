@@ -285,7 +285,32 @@ try {
   await t.context.close();
   third.close();
 
-  console.log('Uçtan uca deneme başarılı: 18+ kapısı, güvenlik filtresi, yinelenen birleştirme, iki dilli arama, korumalı oynatıcı, doğrudan akış + gömülüye düşme, kaynak değiştirme, favoriler, izlenenleri gizleme, profil, aracısız kip, özel koleksiyonlar, çevrimdışı mod.');
+  // === 4) Site şifresi: girişsiz uygulama, aracı ve görseller açılmaz; girişten sonra her şey çalışır
+  const PW = 'deneme-Sifre!42';
+  const locked = await startServer({ withRelay: true, password: PW });
+  const lockedBase = `http://127.0.0.1:${locked.address().port}`;
+  const l = await openApp(browser, lockedBase, { serviceWorker: true });
+  await l.page.waitForSelector('form.login');
+  assert.match(l.page.url(), /\/giris\?next=%2F$/);
+  assert.equal((await l.page.request.get(lockedBase + '/r?ping=1')).status(), 401);
+  await l.page.fill('input[name=sifre]', 'yanlis');
+  await l.page.click('form.login button');
+  await l.page.waitForSelector('.err:has-text("Şifre yanlış")');
+  await l.page.fill('input[name=sifre]', PW);
+  await l.page.click('form.login button');
+  await l.page.waitForSelector('.gate .btn.primary');
+  await l.page.click('.gate .btn.primary');
+  await l.page.waitForFunction(() => document.querySelectorAll('#grid .card').length >= 8 && !document.querySelector('.loading'));
+  await l.page.waitForFunction(() => [...document.querySelectorAll('#grid img')].some((i) => i.src.includes('/img?') && i.complete && i.naturalWidth > 0));
+  await l.page.click('[aria-label="Ayarlar"]');
+  await l.page.click('#settings a[href="/cikis"]');
+  await l.page.waitForSelector('form.login');
+  assert.equal((await l.page.request.get(lockedBase + '/r?ping=1')).status(), 401, 'çıkıştan sonra aracı kapanmalı');
+  assert.deepEqual(l.problems, [], l.problems.join('\n'));
+  await l.context.close();
+  locked.close();
+
+  console.log('Uçtan uca deneme başarılı: 18+ kapısı, güvenlik filtresi, yinelenen birleştirme, iki dilli arama, korumalı oynatıcı, doğrudan akış + gömülüye düşme, kaynak değiştirme, favoriler, izlenenleri gizleme, profil, aracısız kip, özel koleksiyonlar, çevrimdışı mod, site şifresi.');
 } catch (e) {
   failed = true;
   console.error('DENEME BAŞARISIZ:\n', e);

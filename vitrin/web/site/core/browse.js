@@ -7,7 +7,7 @@
 // - kaynak başına süre / sonuç / hata ölçülür (Ayarlar > Kaynak durumu)
 import { CATEGORIES, bilingual } from './catalog.js';
 import { DuplicateFilter } from './dedupe.js';
-import { isAllowed, isAnimated, sanitize } from './safety.js';
+import { isAllowed, isAnimated, isGay, sanitize } from './safety.js';
 import { planJobs, interleave, sortVideos, preferWith } from './planner.js';
 import { describeError, RelayNeededError, TimeoutError } from './net.js';
 import { runJobs, jobKey, SearchCache } from './scheduler.js';
@@ -124,7 +124,7 @@ export function createBrowser({ net, store, getProviders, onChange = () => {}, c
     // Ana sayfada karışık sıra her yenilemede farklı bir kaynakla başlar.
     const turned = home && buckets.length ? buckets.slice(rotation % buckets.length).concat(buckets.slice(0, rotation % buckets.length)) : buckets;
     const fresh = interleave(turned).filter((v) => !seen.has(v.id) && seen.add(v.id));
-    let batch = fresh.filter((v) => isAllowed(v) && !isAnimated(v));
+    let batch = fresh.filter((v) => isAllowed(v) && !isAnimated(v) && !isGay(v));
     if (settings.hideWatched) {
       const before = batch.length;
       batch = batch.filter((v) => !store.isWatched(v));

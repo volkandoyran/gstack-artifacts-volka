@@ -342,6 +342,114 @@ export async function videoProxy(request, env, upstreamFetch = fetch, limits = L
   }
 }
 
+// ---------------------------------------------------------------- giriş (site şifresi)
+// Şifre Cloudflare'de gizli değer olarak durur (wrangler secret put SITE_PASSWORD); kodda ve depoda yoktur.
+// Tanımlı değilse site açıktır. Doğru şifreyle imzalı bir oturum çerezi verilir (HttpOnly, 90 gün);
+// imza anahtarı şifreden türetilir: şifre değişince eski oturumların hepsi geçersiz olur.
+const SESSION_COOKIE = 'vitrin_oturum';
+const SESSION_DAYS = 90;
+const PUBLIC_PATHS = new Set(['/giris', '/style.css', '/icon.svg', '/apple-touch-icon.png', '/icon-512.png', '/manifest.webmanifest']);
+const LOGIN_CSP = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+const enc = new TextEncoder();
+
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+function sameText(a, b) {   // sabit süreli karşılaştırma
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+async function sign(secret, text) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(`vitrin-oturum:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return b64url(await crypto.subtle.sign('HMAC', key, enc.encode(text)));
+}
+const sha = async (text) => b64url(await crypto.subtle.digest('SHA-256', enc.encode(text)));
+
+export async function makeSession(secret, now = Date.now()) {
+  const exp = String(Math.floor(now / 1000) + SESSION_DAYS * 86400);
+  return `${exp}.${await sign(secret, exp)}`;
+}
+export async function validSession(secret, token, now = Date.now()) {
+  const [exp, sig] = String(token || '').split('.');
+  if (!/^\d{1,12}$/.test(exp || '') || !sig || Number(exp) < now / 1000) return false;
+  return sameText(sig, await sign(secret, exp));
+}
+function readCookie(request, name) {
+  for (const part of (request.headers.get('Cookie') || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+}
+/** Girişten sonra dönülecek yer: yalnızca bu sitenin bir yolu (açık yönlendirme yok). */
+function safeNext(raw) {
+  const n = String(raw || '/');
+  return n.startsWith('/') && !n.startsWith('//') && !n.includes('\\') && n.length < 500 ? n : '/';
+}
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function loginPage({ next = '/', error = '' } = {}, status = 200) {
+  const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#101216"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>Vitrin · Giriş</title><link rel="stylesheet" href="/style.css"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+</head><body><main class="gate">
+<div class="gate-badge" aria-hidden="true">V</div><h1>Vitrin</h1><p>Devam etmek için şifreni gir.</p>
+<form class="login" method="post" action="/giris">
+<input type="hidden" name="next" value="${esc(next)}">
+<input class="field" type="password" name="sifre" placeholder="Şifre" aria-label="Şifre" autocomplete="current-password" required autofocus>
+<p class="err" role="alert">${esc(error)}</p>
+<button class="btn primary block" type="submit">Giriş yap</button>
+</form></main></body></html>`;
+  return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+    'Content-Security-Policy': LOGIN_CSP, 'X-Frame-Options': 'DENY', ...SECURITY } });
+}
+
+/**
+ * Şifre kapısı. İsteğe izin varsa null, yoksa verilecek yanıtı döndürür (giriş sayfası,
+ * yönlendirme ya da 401). delayMs: yanlış şifrede bekleme (tahmin denemelerini yavaşlatır).
+ */
+export async function gate(request, env, { delayMs = 1000, now = Date.now() } = {}) {
+  const secret = env.SITE_PASSWORD;
+  if (!secret) return null;
+  const url = new URL(request.url);
+  const secure = url.protocol === 'https:' ? '; Secure' : '';
+
+  if (url.pathname === '/cikis') {
+    return new Response(null, { status: 303, headers: { Location: '/giris', 'Cache-Control': 'no-store',
+      'Set-Cookie': `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`, ...SECURITY } });
+  }
+  const loggedIn = await validSession(secret, readCookie(request, SESSION_COOKIE), now);
+
+  if (url.pathname === '/giris') {
+    if (request.method === 'POST') {
+      if (Number(request.headers.get('Content-Length')) > 2048) return loginPage({ error: 'İstek çok büyük.' }, 413);
+      let form;
+      try { form = new URLSearchParams(await request.text()); } catch { form = new URLSearchParams(); }
+      const next = safeNext(form.get('next'));
+      const ok = sameText(await sha(form.get('sifre') || ''), await sha(secret));
+      if (!ok) {
+        await new Promise((r) => setTimeout(r, delayMs));
+        return loginPage({ next, error: 'Şifre yanlış.' }, 401);
+      }
+      return new Response(null, { status: 303, headers: { Location: next, 'Cache-Control': 'no-store',
+        'Set-Cookie': `${SESSION_COOKIE}=${await makeSession(secret, now)}; Path=/; Max-Age=${SESSION_DAYS * 86400}; HttpOnly; SameSite=Lax${secure}`, ...SECURITY } });
+    }
+    return loggedIn ? Response.redirect(new URL(safeNext(url.searchParams.get('next')), url).href, 302)
+      : loginPage({ next: safeNext(url.searchParams.get('next')) });
+  }
+  if (loggedIn || (request.method === 'GET' && PUBLIC_PATHS.has(url.pathname))) return null;
+
+  // Sayfa açılışı giriş sayfasına yönlenir; arka plan istekleri (aracı, görsel, video, dosyalar) 401 alır.
+  const navigation = request.headers.get('Sec-Fetch-Mode') === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')
+    || (request.headers.get('Accept') || '').includes('text/html');
+  if (request.method === 'GET' && navigation) {
+    return new Response(null, { status: 302, headers: { Location: `/giris?next=${encodeURIComponent(url.pathname + url.search)}`, 'Cache-Control': 'no-store', ...SECURITY } });
+  }
+  return json({ error: 'Giriş gerekli.' }, 401);
+}
+
 // ---------------------------------------------------------------- dosyalar ve profiller
 
 function toBase64(buffer) {
@@ -353,6 +461,8 @@ function toBase64(buffer) {
 
 export default {
   async fetch(request, env) {
+    const blocked = await gate(request, env);
+    if (blocked) return blocked;
     const url = new URL(request.url);
     if (url.pathname === '/r') return relay(request, env);
     if (url.pathname === '/img') return imageProxy(request, env);

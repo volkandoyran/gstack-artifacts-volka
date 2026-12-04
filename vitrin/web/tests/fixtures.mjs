@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import worker, { relay, imageProxy } from '../relay/worker.js';
+import worker, { relay, imageProxy, gate } from '../relay/worker.js';
 
 // Playwright hem yerel node_modules'tan hem de genel kurulumdan (NODE_PATH) yüklenebilsin.
 export const { chromium } = createRequire(import.meta.url)('playwright');
@@ -81,8 +81,8 @@ async function fakeUpstream(url) {
 
 // ---------------------------------------------------------------- yerel sunucu (worker + dosyalar)
 
-export function startServer({ withRelay }) {
-  const env = { ASSETS: { fetch: async (request) => {
+export function startServer({ withRelay, password }) {
+  const env = { ...(password ? { SITE_PASSWORD: password } : {}), ASSETS: { fetch: async (request) => {
     let p = new URL(request.url).pathname;
     if (p.endsWith('/')) p += 'index.html';
     try {
@@ -95,11 +95,11 @@ export function startServer({ withRelay }) {
     const request = new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers,
       body: ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks) });
     const pathname = new URL(request.url).pathname;
-    const response = pathname === '/r'
+    const response = await gate(request, env, { delayMs: 50 }) || (pathname === '/r'
       ? (withRelay ? await relay(request, env, fakeUpstream) : new Response('yok', { status: 404 }))
       : pathname === '/img'
         ? (withRelay ? await imageProxy(request, env, fakeUpstream) : new Response('yok', { status: 404 }))
-        : await worker.fetch(request, env);
+        : await worker.fetch(request, env));
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   });

@@ -37,7 +37,7 @@ async function syncCovers(list) {
     while (i < missing.length) {
       const u = missing[i++];
       try {
-        const res = await fetch(u, { credentials: 'omit' });
+        const res = await fetch(u, { credentials: 'same-origin' });   // site şifreliyse oturum çerezi gerekir
         if (res.ok && /^image\//.test(res.headers.get('content-type') || '')) await cache.put(u, res);
       } catch { /* bağlantı yok: bir sonraki eşitlemede denenir */ }
     }
