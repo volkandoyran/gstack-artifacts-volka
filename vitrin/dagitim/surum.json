@@ -2,10 +2,10 @@
   "name": "Vitrin",
   "bundleIdentifier": "com.example.vitrin",
   "version": "1.3",
-  "buildVersion": "28",
+  "buildVersion": "29",
   "minOSVersion": "17.0",
-  "size": 703629,
-  "sha256": "06f5ce65543feb826270ce1554612ecf7701bd3299d7d1580f24739bc001795a",
-  "date": "2026-12-04T13:02:57Z",
-  "note": "Vitrin: iPhone'da sunucusuz sürüm (Scriptable)"
+  "size": 703630,
+  "sha256": "147f59a525909bc26cf9c4b346b6f8ec31d7e3472ec7f7e9d0c1faa13739480e",
+  "date": "2026-12-04T13:29:47Z",
+  "note": "Vitrin Scriptable: kısa kurulum betiği (büyük dosya kopyalanırken kesiliyordu)"
 }
