@@ -1,8 +1,7 @@
 name: Vitrin web (profil ile kurulan sürüm)
 
 # vitrin/web klasöründeki web uygulamasını test eder (birim testleri + gerçek tarayıcıda uçtan uca deneme).
-# Yayın YOK: kullanıcı isteğiyle Cloudflare'deki site kapatıldı (04.12.2026); Vitrin artık yalnızca
-# iPhone uygulaması olarak, sunucusuz çalışıyor (bkz. vitrin/NOTLAR.md). Kod depoda duruyor.
+# Yayın elle yapılır (vitrin/web içinde `npx wrangler deploy`); bkz. vitrin/NOTLAR.md.
 on:
   push:
     branches: [ "main", "claude/**" ]

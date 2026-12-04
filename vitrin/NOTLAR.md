@@ -1,9 +1,12 @@
 # Vitrin — notlar
 
-## Vitrin artık yalnızca iPhone uygulaması (04.12.2026)
+## Durum (04.12.2026)
 
-Kullanıcı isteğiyle site Cloudflare'den kaldırıldı. Vitrin sunucusuz çalışıyor: uygulama
-videoları doğrudan telefondan çekiyor.
+- **Asıl kullanılan: web sürümü** (Cloudflare, şifreli: `SITE_PASSWORD` gizli değeri). Kullanıcının
+  bilgisayarı yok ve iOS 27.2 kullanıyor (TrollStore yok), bu yüzden IPA kurulamıyor; site açık kalıyor.
+  Yayın elle yapılır (`npx wrangler deploy`, vitrin/web içinde).
+- **iPhone uygulaması** (sunucusuz) hazır bekliyor: şifre, gay filtresi, tazelenen ana sayfa var.
+  Bilgisayar ya da Apple geliştirici hesabı olursa aşağıdaki kaynaktan kurulabilir.
 
 - **Kurulum ve güncelleme:** SideStore/AltStore'a şu kaynak eklenir:
   https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/dagitim/kaynak.json
@@ -17,4 +20,3 @@ videoları doğrudan telefondan çekiyor.
   SHA-256 özeti (Keychain) saklanır. Şifre kodda ya da depoda yoktur. Face ID ile de açılabilir.
 - **Her zaman süzülenler** (ayardan kapatılamaz): reşit olmayanları çağrıştıran içerik, hayvan,
   çizim/hentai, gay içerik.
-- `vitrin/web/` klasöründeki web sürümü depoda duruyor; testleri çalışıyor ama yayınlanmıyor.
