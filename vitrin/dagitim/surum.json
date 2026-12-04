@@ -2,10 +2,10 @@
   "name": "Vitrin",
   "bundleIdentifier": "com.example.vitrin",
   "version": "1.3",
-  "buildVersion": "15",
+  "buildVersion": "26",
   "minOSVersion": "17.0",
-  "size": 657015,
-  "sha256": "5a48e5eb5132f1039a836323d0d73416ea625dec817416554e340a178c308d47",
-  "date": "2026-11-29T07:16:52Z",
-  "note": "Tanı: Eporner'in JS yönlendirme engel sayfası da site engeli sayılır"
+  "size": 703628,
+  "sha256": "3fd786af786fcf30c0a999a3d8449b0a620a89ebe902ce7d798403938140e81f",
+  "date": "2026-12-04T08:29:55Z",
+  "note": "Vitrin: yalnızca iPhone uygulaması, sunucusuz"
 }
