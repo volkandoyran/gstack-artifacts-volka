@@ -17,19 +17,19 @@
       "versions": [
         {
           "version": "1.3",
-          "buildVersion": "26",
-          "date": "2026-12-04T08:29:55Z",
-          "size": 703628,
-          "downloadURL": "https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/dagitim/Vitrin.ipa?b=26",
+          "buildVersion": "27",
+          "date": "2026-12-04T08:39:32Z",
+          "size": 703631,
+          "downloadURL": "https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/dagitim/Vitrin.ipa?b=27",
           "minOSVersion": "17.0",
-          "localizedDescription": "Vitrin: yalnızca iPhone uygulaması, sunucusuz"
+          "localizedDescription": "Vitrin: notlar — web sürümü açık kalıyor (bilgisayar yok, IPA kurulamıyor)"
         }
       ],
       "version": "1.3",
-      "versionDate": "2026-12-04T08:29:55Z",
-      "versionDescription": "Vitrin: yalnızca iPhone uygulaması, sunucusuz",
-      "downloadURL": "https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/dagitim/Vitrin.ipa?b=26",
-      "size": 703628,
+      "versionDate": "2026-12-04T08:39:32Z",
+      "versionDescription": "Vitrin: notlar — web sürümü açık kalıyor (bilgisayar yok, IPA kurulamıyor)",
+      "downloadURL": "https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/dagitim/Vitrin.ipa?b=27",
+      "size": 703631,
       "appPermissions": {
         "entitlements": [],
         "privacy": {}

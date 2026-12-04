@@ -2,10 +2,10 @@
   "name": "Vitrin",
   "bundleIdentifier": "com.example.vitrin",
   "version": "1.3",
-  "buildVersion": "26",
+  "buildVersion": "27",
   "minOSVersion": "17.0",
-  "size": 703628,
-  "sha256": "3fd786af786fcf30c0a999a3d8449b0a620a89ebe902ce7d798403938140e81f",
-  "date": "2026-12-04T08:29:55Z",
-  "note": "Vitrin: yalnızca iPhone uygulaması, sunucusuz"
+  "size": 703631,
+  "sha256": "dcd6ceec4b0d75e44a5e7a220e3039cfd17eec056947d44cecd0463ef82dd402",
+  "date": "2026-12-04T08:39:32Z",
+  "note": "Vitrin: notlar — web sürümü açık kalıyor (bilgisayar yok, IPA kurulamıyor)"
 }
