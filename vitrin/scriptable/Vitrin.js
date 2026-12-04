@@ -1641,7 +1641,7 @@ if (globalThis.__VITRIN_TEST) {
 // Her zaman süzülenler (ayardan kapatılamaz): reşit olmayanları çağrıştıran içerik, hayvan,
 // çizim/hentai ve gay içerik.
 
-const SURUM = 'iphone-1';
+const SURUM = 'iphone-2';
 const GUNCELLEME_ADRESI = 'https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/scriptable/Vitrin.js';
 const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 const DM = FileManager.local();
@@ -2170,7 +2170,9 @@ async function surumDenetle() {
   try {
     const r = await istek(`${GUNCELLEME_ADRESI}?t=${Date.now()}`, { sure: 15 });
     const m = /const SURUM = '([^']+)'/.exec(r.metin || '');
-    if (r.durum === 200 && m && m[1] !== SURUM) return { surum: m[1], kod: r.metin };
+    // Yalnızca eksiksiz inen dosya kabul edilir (yarım dosya betiği bozar)
+    const tam = String(r.metin).trim().endsWith('await calistir();');
+    if (r.durum === 200 && m && tam && m[1] !== SURUM) return { surum: m[1], kod: r.metin };
   } catch (e) { /* bağlantı yok */ }
   return null;
 }
@@ -2181,9 +2183,9 @@ async function guncelle() {
   const r = await sor('Yeni sürüm', `Sürüm ${yeni.surum} indirilsin mi? Favorilerin ve ayarların silinmez.`, ['Güncelle']);
   if (r !== 0) return false;
   let yazildi = false;
-  for (const fm of [() => FileManager.iCloud(), () => FileManager.local()]) {
-    try { fm().writeString(module.filename, yeni.kod); yazildi = true; break; } catch (e) { /* diğerini dene */ }
-  }
+  let fm = FileManager.local();
+  try { const ic = FileManager.iCloud(); if (ic.isFileStoredIniCloud(module.filename)) fm = ic; } catch (e) { /* iCloud kapalı */ }
+  try { fm.writeString(module.filename, yeni.kod); yazildi = true; } catch (e) { /* yazılamadı */ }
   await sor(yazildi ? 'Güncellendi' : 'Güncellenemedi',
     yazildi ? 'Vitrin\'i kapatıp yeniden aç.' : 'Dosya yazılamadı. Kurulum adımlarıyla elle güncelleyebilirsin (YEREL-IPHONE.md).', ['Tamam'], { vazgec: null });
   return yazildi;

@@ -5,7 +5,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 import { paketle } from '../../scriptable/paketle.mjs';
 
 const PAKET = await readFile(new URL('../../scriptable/Vitrin.js', import.meta.url), 'utf8');
@@ -99,7 +103,7 @@ function ortam({ alertlar = [], dosyalar = new Map(), anahtarlar = new Map(), gu
   };
   const sandbox = {
     __VITRIN_TEST: true,
-    FileManager: { local: () => fm, iCloud: () => ({ writeString: (y, s) => durum.yazilan.set(y, s) }) },
+    FileManager: { local: () => fm, iCloud: () => ({ isFileStoredIniCloud: () => true, documentsDirectory: () => '/icloud', joinPath: (a, b) => `${a}/${b}`, writeString: (y, s) => durum.yazilan.set(y, s) }) },
     Keychain: { contains: (x) => anahtarlar.has(x), get: (x) => anahtarlar.get(x), set: (x, v) => anahtarlar.set(x, v), remove: (x) => anahtarlar.delete(x) },
     Alert, Request, WebView,
     Timer: { schedule: (ms, tekrar, f) => { const t = setTimeout(f, Math.min(ms, 5)); return { invalidate: () => clearTimeout(t) }; } },
@@ -289,4 +293,46 @@ test('ayarlar: kaynak kapatma, izlenenleri gizleme, site ekleme; güncelleme ken
   await o.tikla('cv://guncelle?');
   assert.equal(o.durum.yazilan.get('/scriptler/Vitrin.js'), yeni);
   await o.bitti;
+});
+
+// ---------------------------------------------------------------- iPhone'un JS motoru (JavaScriptCore)
+// Scriptable betiği JavaScriptCore'da çalıştırır. Motor kuruluysa (CI: jsvu) paket onunla da ayrıştırılır;
+// yarım kopyalanmış dosyanın verdiği hata da burada görülür ("Unexpected end of script").
+const JSC = path.join(os.homedir(), '.jsvu', 'bin', 'jsc');
+test('JavaScriptCore paketi hatasız ayrıştırır (yarım dosya ise hata verir)', { skip: !existsSync(JSC) && 'jsc kurulu değil (npx jsvu --engines=javascriptcore)' }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'vitrin-jsc-'));
+  // Scriptable betiği bir async fonksiyonun içinde çalıştırır
+  const dene = async (ad, kod, kapanis = '\n})') => {
+    await writeFile(path.join(dir, ad), `(async function(){\n${kod}${kapanis}`);
+    return execFileSync(JSC, ['-e', `try { checkSyntax(${JSON.stringify(path.join(dir, ad))}); print('OK'); } catch (e) { print(String(e)); }`]).toString().trim();
+  };
+  assert.equal(await dene('tam.js', PAKET), 'OK');
+  assert.equal(await dene('kurulum.js', await readFile(new URL('../../scriptable/Kurulum.js', import.meta.url), 'utf8')), 'OK');
+  // Kopyalarken sonu kesilen dosya (kullanıcının gördüğü hata)
+  assert.match(await dene('yarim.js', PAKET.split('\n').slice(0, -8).join('\n'), ''), /Unexpected end of script/);
+});
+
+test('kurulum betiği: Vitrin\'i indirip kaydeder; yarım inen dosyayı kaydetmez', async () => {
+  const KURULUM = await readFile(new URL('../../scriptable/Kurulum.js', import.meta.url), 'utf8');
+  const calistir = async (govde) => {
+    const yazilan = new Map(), mesajlar = [];
+    const sandbox = {
+      Request: class { constructor(u) { this.url = u; } async loadString() { this.response = { statusCode: 200 }; return govde; } },
+      FileManager: {
+        iCloud: () => { throw new Error('iCloud kapalı'); },
+        local: () => ({ documentsDirectory: () => '/scriptler', joinPath: (a, b) => `${a}/${b}`, writeString: (y, s) => yazilan.set(y, s) }),
+      },
+      Alert: class { addAction() {} async present() { mesajlar.push(this.title); return 0; } },
+      Script: { complete() {} }, module: { filename: '/scriptler/Kurulum.js' },
+    };
+    vm.createContext(sandbox);
+    await vm.runInContext(`(async () => {\n${KURULUM}\n})()`, sandbox);
+    return { yazilan, mesajlar };
+  };
+  const tam = await calistir(PAKET);
+  assert.equal(tam.yazilan.get('/scriptler/Vitrin.js'), PAKET);
+  assert.deepEqual(tam.mesajlar, ['Vitrin kuruldu']);
+  const yarim = await calistir(PAKET.slice(0, -40));
+  assert.equal(yarim.yazilan.size, 0);
+  assert.deepEqual(yarim.mesajlar, ['İndirilemedi']);
 });

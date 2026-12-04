@@ -29,6 +29,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: JavaScriptCore (iPhone'daki Scriptable'ın JS motoru; paket onunla da denetlenir)
+        run: npx --yes jsvu@latest --os=linux64 --engines=javascriptcore || echo "::warning::JavaScriptCore kurulamadı; o test atlanır"
+
       - name: Birim testleri
         run: node --test tests/*.test.mjs
 

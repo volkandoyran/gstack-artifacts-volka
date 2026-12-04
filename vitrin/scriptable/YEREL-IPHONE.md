@@ -10,14 +10,17 @@ Anahtar Zinciri'nde yalnızca özeti tutulur.
 Her zaman süzülenler (ayardan kapatılamaz): reşit olmayanları çağrıştıran içerik, hayvan,
 çizim/hentai ve gay içerik.
 
-## Kurulum (bir kez, ~3 dakika)
+## Kurulum (bir kez, ~2 dakika)
+
+Vitrin büyük bir dosya (~120 KB); kopyalarken sonu kesilebiliyor ("Unexpected end of script" hatası).
+Bu yüzden kısa bir kurulum betiği kullanılır, o da Vitrin'i kendisi indirir.
 
 1. App Store'dan **Scriptable**'ı indir (ücretsiz, geliştirici: Simon B. Støvring).
 2. Safari'de şu adresi aç (giriş gerekmez):
-   `https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/scriptable/Vitrin.js`
-3. Metne uzun bas → **Tümünü Seç** → **Kopyala**.
-4. Scriptable'ı aç → sağ üstte **+** → boş sayfaya dokun → **Yapıştır**.
-5. Üstteki "Untitled Script" adına dokun → adı **Vitrin** yap → **Done**.
+   `https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/scriptable/Kurulum.js`
+3. Metne uzun bas → **Tümünü Seç** → **Kopyala** (14 satır).
+4. Scriptable'ı aç → sağ üstte **+** → boş sayfaya dokun → **Yapıştır** → sağ alttaki ▶ ile çalıştır.
+5. "Vitrin kuruldu" yazınca script listesine dön ve **Vitrin**'e dokun. Kurulum betiğini silebilirsin.
 
 ## Kullanım
 
