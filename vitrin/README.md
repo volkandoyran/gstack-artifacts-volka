@@ -1,15 +1,13 @@
 # Vitrin
 
-Kişisel kullanım için, birden çok yetişkin video sitesinden içerik toplayan uygulama. İki sürümü var:
+Kişisel kullanım için, birden çok yetişkin video sitesinden içerik toplayan uygulama.
 
-| | Yerel uygulama (bu klasör) | Web sürümü (`web/`) |
-|---|---|---|
-| Kurulum | `.ipa` — Sideloadly/AltStore ile, bilgisayar gerekir, ücretsiz Apple ID ile 7 günde bir yenilenir | **Profil (Web Clip)** — Safari'den, bilgisayarsız, süresi dolmaz |
-| Kaynaklar | 7 kaynağın hepsi doğrudan | Aracı (ücretsiz Cloudflare Worker) ile 7 kaynak; aracısız yalnızca Eporner |
-| Oynatma | XVideos, XNXX, Doeda: uygulamanın kendi oynatıcısı + kalite menüsü; diğerleri kilitli gömülü oynatıcı | Her zaman korumalı gömülü oynatıcı |
-| Durum | Xcode'da derleniyor, simülatörde çalışıyor (GitHub Actions) | Testleri ve tarayıcı denemesi geçiyor; henüz yayınlanmadı |
+**Kullanılan sürüm: iPhone'da Scriptable** — sunucu ve bilgisayar gerekmez. Kurulum:
+[`scriptable/YEREL-IPHONE.md`](scriptable/YEREL-IPHONE.md).
 
-Web sürümünün kurulumu: [`web/README.md`](web/README.md). App Store bu tür uygulamaları kabul etmez.
+- Cloudflare'deki web sitesi 05.12.2026'da silindi (`web/` klasörü çekirdek kod ve testler için duruyor).
+- IPA üretimi ve dağıtımı 05.12.2026'da kaldırıldı. Bu klasördeki Swift kaynağı yalnızca derlenip
+  simülatörde denenir.
 
 ## Özellikler
 
@@ -102,20 +100,9 @@ open Vitrin.xcodeproj
 Signing & Capabilities'te kendi Apple ID'ni seç, `PRODUCT_BUNDLE_IDENTIFIER`'ı benzersiz yap, iPhone'a çalıştır.
 (Ücretsiz Apple ID ile imza 7 gün geçerlidir.)
 
-### İnternetten kurulum (IPA)
-Sunucu yok: her iOS derlemesinden sonra IPA kendiliğinden depodaki `vitrin/dagitim/` klasörüne işlenir
-ve telefon dosyaları doğrudan GitHub'dan indirir.
-
-- **SideStore/AltStore kaynağı:** `https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/dagitim/kaynak.json` — bir kez eklenir,
-  sonraki sürümler uygulamanın içinden güncellenir.
-- **Doğrudan dosya:** `https://raw.githubusercontent.com/volkandoyran/gstack-artifacts-volka/refs/heads/claude/ios-content-aggregator-jq6lq9/vitrin/dagitim/Vitrin.ipa` — Sideloadly ya da telefondaki bir imzalama uygulaması için.
-
-IPA imzasızdır; Safari'den doğrudan kurulmaz. SideStore/AltStore/Sideloadly onu kendi Apple ID'nle imzalar
-(ücretsiz Apple ID ile 7 gün; SideStore internetten yeniler). SideStore'un ilk kurulumu için bir kez bilgisayar gerekir.
-
 ### Derleme
 Depoya her gönderimde `.github/workflows/vitrin-ios.yml` GitHub'ın macOS makinesinde Xcode ile derler, uygulamayı
-simülatörde açıp dener ve **Vitrin.ipa** üretir (ayrıca *Actions → Vitrin iOS → Artifacts*).
+simülatörde açıp dener (günlükler: *Actions → Vitrin iOS → Artifacts*). IPA üretilmez.
 
 Not: depo özel olduğu için macOS derlemeleri GitHub'ın ücretsiz dakika kotasından 10 kat hızlı düşer
 (bir çalışma ≈ 7 dakika ≈ 70 kota dakikası; ücretsiz planda ayda 2000). Yalnızca test/yazı değişikliklerinde
@@ -137,8 +124,8 @@ GitHub Actions iş akışları (depo kökünde `.github/workflows/`):
 
 | İş akışı | Ne yapar |
 |---|---|
-| `vitrin-ios.yml` | Çekirdek testleri (Linux), canlı kaynak denemesi, web uyumluluk ölçümü, Xcode derlemesi + simülatör denemesi + IPA |
-| `vitrin-web.yml` | Web sürümünün testleri, tarayıcıda uçtan uca deneme, (anahtar varsa) Cloudflare'e yayın |
+| `vitrin-ios.yml` | Çekirdek testleri (Linux), canlı kaynak denemesi, web uyumluluk ölçümü, Xcode derlemesi + simülatör denemesi |
+| `vitrin-web.yml` | Web sürümünün testleri, Scriptable paketinin testleri ve JavaScriptCore sözdizimi denetimi |
 | `vitrin-ai.yml` | `.github/ai/vitrin-istem.md` dosyasındaki soruları ücretsiz yapay zekâlara sorar (aşağıya bak) |
 
 ### Geliştirirken yapay zekâya danışma

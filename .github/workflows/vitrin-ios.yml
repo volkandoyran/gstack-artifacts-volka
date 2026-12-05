@@ -1,7 +1,7 @@
 name: Vitrin iOS
 
 # vitrin/ klasöründeki iOS uygulamasını test eder, Xcode ile derler, simülatörde çalıştırır
-# ve yan yüklenebilir IPA üretir. Çıktılar: Actions → ilgili çalışma → Artifacts.
+# (IPA üretilmez; kullanıcı isteğiyle kaldırıldı 05.12.2026). Günlükler: Actions → ilgili çalışma → Artifacts.
 on:
   push:
     branches: [ "claude/**" ]
@@ -121,7 +121,7 @@ jobs:
         env:
           YAPI: ${{ github.run_number }}
         run: |
-          # Yapı numarası her derlemede artar; SideStore/AltStore yeni IPA'yı güncelleme olarak görür.
+          # Yapı numarası her derlemede artar.
           sed -i '' -E "s/CFBundleVersion: \"[0-9]+\"/CFBundleVersion: \"$YAPI\"/" project.yml
           grep -n "CFBundleVersion" project.yml
           brew install xcodegen
@@ -202,42 +202,12 @@ jobs:
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build/device CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build-device.log
 
-      - name: Paketle (IPA)
-        run: |
-          set -euo pipefail
-          APP=build/device/Build/Products/Release-iphoneos/Vitrin.app
-          # Sideloadly / AltStore / SideStore uygulamayı kendi Apple ID'nle yeniden imzalar.
-          codesign --force --sign - --timestamp=none "$APP"
-          codesign --verify --deep --strict "$APP"
-          CIKTI="$GITHUB_WORKSPACE/ciktilar"
-          mkdir -p "$CIKTI/Payload"
-          cp -R "$APP" "$CIKTI/Payload/"
-          (cd "$CIKTI" && zip -qry Vitrin.ipa Payload && rm -rf Payload)
-          (cd build/sim/Build/Products/Debug-iphonesimulator && zip -qry "$CIKTI/Vitrin-simulator.app.zip" Vitrin.app)
-          ls -la "$CIKTI"
-
       - name: Çıktıları yükle
         if: always()
         uses: actions/upload-artifact@v5
         with:
           name: vitrin-${{ github.run_number }}
           path: |
-            ciktilar/
             vitrin/build-sim.log
             vitrin/build-device.log
           if-no-files-found: warn
-
-  # Her başarılı derlemeden sonra yeni IPA vitrin/dagitim/ klasörüne işlenir; SideStore/AltStore
-  # kaynağı (kaynak.json) GitHub'dan okunur, sunucu gerekmez (bkz. vitrin/NOTLAR.md).
-  # Durdurmak için: GitHub > Settings > Secrets and variables > Actions > Variables > IPA_YAYINLA = kapali
-  ipa-yayinla:
-    name: IPA'yı yayınla (GitHub)
-    needs: ios
-    if: vars.IPA_YAYINLA != 'kapali'
-    permissions:
-      contents: write
-      actions: read
-    uses: ./.github/workflows/vitrin-ipa.yml
-    with:
-      run_id: ${{ github.run_id }}
-    secrets: inherit

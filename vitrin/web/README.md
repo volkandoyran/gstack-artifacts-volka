@@ -1,3 +1,6 @@
+> **Not (05.12.2026):** Bu web sürümü artık yayında değil; Cloudflare'deki `vitrin` worker silindi ve
+> `wrangler.toml` kaldırıldı. Buradaki çekirdek kod iPhone'daki Scriptable sürümünde kullanılıyor.
+
 # Vitrin — web sürümü (profil ile kurulum)
 
 iPhone'a bilgisayarsız, **profil (Web Clip)** olarak kurulan sürüm. Safari'de uygulamanın adresi açılır,
